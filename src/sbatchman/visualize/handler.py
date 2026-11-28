@@ -195,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST bodies (return plain dicts; guarded_json handles errors) ---
     def _export(self, payload):
-        from utils.export import export_workspace
+        from sbatchman.visualize.utils.export import export_workspace
         result = export_workspace(payload["workspace"], payload.get("out_dir", "."),
                                   formats=payload.get("formats", ["png"]))
         return {"ok": True, "files": result}

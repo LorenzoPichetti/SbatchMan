@@ -265,23 +265,31 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
         values = list(y or [])
         categories = list(x or [])
         if categories and len(categories) == len(values):
-            levels = sorted(set(categories), key=str)
+            # The same category list as the bar plots (numbers sorted as
+            # numbers): _style_axes then skips set_xscale(), which would reset
+            # the tick labels, and re-applies them.
+            if getattr(ax, "_sbatchman_bar_x", None) is None:
+                _set_bar_categories(ax, [trace])
+            levels = ax._sbatchman_bar_x
             grouped = [[value for value, category in zip(values, categories) if category == level]
                        for level in levels]
-            labels = [str(v) for v in levels]
         else:
-            grouped, labels = [values], [name]
+            grouped, levels = [values], [name]
+            ax._sbatchman_bar_x = levels
+        positions = list(range(len(levels)))   # the slots of the categories, as for bars
         if kind == "box":
-            artists = axis.boxplot(grouped, labels=labels, patch_artist=True)
+            # No labels= / tick_labels= here: the keyword was renamed in
+            # matplotlib 3.9 and the old one removed in 3.11. set_xticks works on all.
+            artists = axis.boxplot(grouped, positions=positions, patch_artist=True)
             for patch in artists["boxes"]:
                 patch.set_facecolor(color); patch.set_alpha(.65)
             handle = artists["boxes"][0] if artists["boxes"] else None
         else:
-            artists = axis.violinplot(grouped, showmeans=True)
+            artists = axis.violinplot(grouped, positions=positions, showmeans=True)
             for body in artists["bodies"]:
                 body.set_facecolor(color); body.set_alpha(.65)
-            axis.set_xticks(range(1, len(labels) + 1), labels)
             handle = artists["bodies"][0] if artists["bodies"] else None
+        axis.set_xticks(positions, [str(v) for v in levels])
     elif kind == "heatmap":
         # Heatmap gaps arrive as None from SQL NULL/NA values. Convert to a
         # numeric masked array so Matplotlib leaves those cells blank instead
