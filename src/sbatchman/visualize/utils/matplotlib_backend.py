@@ -10,6 +10,7 @@ from io import BytesIO
 import math
 
 from . import styles
+from .plots import format_value_label
 
 _MPL_MODULES = None
 
@@ -147,6 +148,93 @@ def _set_bar_categories(ax, bar_traces):
     }
 
 
+def _value_label_style(style):
+    return {"fontsize": float(style.get("value_label_size") or style.get("tick_size", 10)),
+            "color": "0.25"}
+
+
+def _remember_value_labels(axis, labels):
+    """Labels drawn above or below the data: _fit_value_labels makes room for them."""
+    axis._sbatchman_value_labels = getattr(axis, "_sbatchman_value_labels", []) + labels
+
+
+def _label_points(axis, trace, config, style, x, y, offset):
+    """Write trace['text'] above each point, clear of its upper error bar."""
+    err = (trace.get("error_y") or {}).get("array") if _has_errorbars(trace, config) else None
+    x_values = axis.convert_xunits(x or [])
+    labels = []
+    for i, (xv, yv, text) in enumerate(zip(x_values, y or [], trace.get("text") or [])):
+        if not text or yv is None or not math.isfinite(yv):
+            continue
+        top = yv + ((err[i] or 0) if err and i < len(err) else 0)
+        labels.append(axis.annotate(text, (xv, top), textcoords="offset points", xytext=(0, offset),
+                                    ha="center", va="bottom", **_value_label_style(style)))
+    _remember_value_labels(axis, labels)
+
+
+def _label_bars(axis, style, bars, texts, err=None):
+    """Write texts past the end of each bar (below a negative one), clear of
+    its upper error bar."""
+    labels = []
+    for i, (bar, text) in enumerate(zip(bars, texts)):
+        height = bar.get_height()
+        if not text or not math.isfinite(height):
+            continue
+        below = height < 0
+        end = height + ((err[i] or 0) if err and i < len(err) and not below else 0)
+        labels.append(axis.annotate(text, (bar.get_x() + bar.get_width() / 2, end),
+                                    textcoords="offset points", xytext=(0, -3 if below else 3),
+                                    ha="center", va="top" if below else "bottom",
+                                    **_value_label_style(style)))
+    _remember_value_labels(axis, labels)
+
+
+def _label_cells(axis, trace, style, mesh, values, x_centers, y_centers):
+    """Write trace['text'] in the middle of each heatmap cell, in black or white
+    depending on how dark the cell's color is."""
+    np = _modules()[2]
+    axis.grid(False)   # grid lines would cross the numbers
+    for row, texts in enumerate(trace.get("text") or []):
+        for column, text in enumerate(texts):
+            if not text or np.ma.is_masked(values[row, column]):
+                continue
+            r, g, b, _ = mesh.cmap(mesh.norm(values[row, column]))
+            dark = .299 * r + .587 * g + .114 * b < .5
+            axis.text(x_centers[column], y_centers[row], text, ha="center", va="center",
+                      fontsize=_value_label_style(style)["fontsize"],
+                      color="white" if dark else "black")
+
+
+def _fit_value_labels(fig, axes):
+    """Grow each axis's y range until its value labels lie inside it. axes is a
+    list of (axis, config, prefix) with prefix 'y' or 'y2'; a bound the user
+    set (y_min / y_max) is left alone."""
+    pending = [(axis, config, prefix) for axis, config, prefix in axes
+               if axis is not None and getattr(axis, "_sbatchman_value_labels", None)
+               and not config.get(f"{prefix}_reversed")]
+    pad = 4   # pixels between a label and the edge of the axes
+    for _ in range(4):   # each step rescales the axis, which moves the labels again
+        if not pending:
+            return
+        fig.canvas.draw()
+        moved = False
+        for axis, config, prefix in pending:
+            boxes = [label.get_window_extent() for label in axis._sbatchman_value_labels]
+            to_data = axis.transData.inverted()
+            low, high = axis.get_ylim()
+            over = max(box.y1 for box in boxes) + pad - axis.bbox.y1
+            under = axis.bbox.y0 - (min(box.y0 for box in boxes) - pad)
+            if over > 0 and config.get(f"{prefix}_max") in (None, ""):
+                high = to_data.transform((axis.bbox.x0, axis.bbox.y1 + over))[1]
+                moved = True
+            if under > 0 and config.get(f"{prefix}_min") in (None, ""):
+                low = to_data.transform((axis.bbox.x0, axis.bbox.y0 - under))[1]
+                moved = True
+            axis.set_ylim(low, high)
+        if not moved:
+            return
+
+
 def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_count=1):
     """Draw one Plotly-compatible trace; return its legend handle and label."""
     plt, Line2D, np, sns = _modules()
@@ -242,6 +330,8 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
                                        marker=marker_value, markersize=ms, label=name,
                                        **(_errorbar_kwargs(trace) if _has_errorbars(trace, config) else {}))
                 handle = artist.lines[0]
+        if "text" in mode:
+            _label_points(axis, trace, config, style, x, y, ms / 2 + 2)
     elif kind == "bar":
         # Each bar goes to the slot of its x value in the axes' shared category
         # list (set by _set_bar_categories), not to its row index: traces can
@@ -257,10 +347,16 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
         categories = ax._sbatchman_bar_x
         axis.set_xticks(np.arange(len(categories)), [str(v) for v in categories])
         handle = bars[0] if len(bars) else None
+        if trace.get("text"):
+            err = trace.get("error_y") or {}
+            _label_bars(axis, style, bars, trace["text"], err.get("array") if err.get("visible") else None)
     elif kind == "histogram":
         patches = axis.hist(x or [], bins=int(trace.get("nbinsx", 30)), color=color,
                             alpha=.8, label=name)[2]
         handle = patches[0] if len(patches) else None
+        if trace.get("texttemplate"):   # value labels on: the count of each bin
+            _label_bars(axis, style, patches, [format_value_label(config, int(p.get_height()))
+                                               if p.get_height() else "" for p in patches])
     elif kind in ("box", "violin"):
         values = list(y or [])
         categories = list(x or [])
@@ -310,6 +406,8 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
             z_label = str(trace.get("colorbar", {}).get("title", {}).get("text") or "").strip()
             if z_label:
                 colorbar.set_label(z_label)
+            if trace.get("text"):
+                _label_cells(axis, trace, style, mesh, masked_values, x_ticks, y_ticks)
         axis.set_xticks(x_ticks, x_labels)
         axis.set_yticks(y_ticks, y_labels)
     elif kind == "pie":
@@ -645,6 +743,7 @@ def render_matplotlib_plot(df, traces, config, style=None, title="",
     elif any(trace.get("_legend_marker_items") for trace in traces):
         handles = _marker_legend_handles(traces, color_map, Line2D, style, config)
     _legend(ax, handles, config, style)
+    _fit_value_labels(fig, [(ax, config, "y"), (right_ax, config, "y2")])
     _call_custom_hook(layout_fn, plt, np, sns, fig, ax, config)
     if callable(legend_fn):
         _call_custom_hook(legend_fn, plt, np, sns, fig, np.asarray([[ax]], dtype=object), config,
@@ -667,7 +766,7 @@ def render_matplotlib_grid(panels, rows, cols, style=None, share_x=False, share_
     fig, axes = plt.subplots(rows, cols, figsize=(width, height), squeeze=False,
                              sharex=bool(share_x), sharey=bool(share_y))
     colors = style.get("palette") if isinstance(style.get("palette"), list) else styles.OKABE_ITO
-    color_map, all_handles = {}, []
+    color_map, all_handles, label_axes = {}, [], []
     shared = {**(panels[0].get("config", {}) if panels else {}), **(legend or {})}
     independent = not share_legend
     for i, panel in enumerate(panels):
@@ -678,6 +777,7 @@ def render_matplotlib_grid(panels, rows, cols, style=None, share_x=False, share_
         y2 = config.get("y2") or []
         y2 = {y2} if isinstance(y2, str) else set(y2)
         right_ax = ax.twinx() if y2 else None
+        label_axes += [(ax, config, "y"), (right_ax, config, "y2")]
         bar_traces = [t for t in traces if t.get("type") == "bar"]
         bar_indexes = {id(t): j for j, t in enumerate(bar_traces)}
         _set_bar_categories(ax, bar_traces)
@@ -769,6 +869,7 @@ def render_matplotlib_grid(panels, rows, cols, style=None, share_x=False, share_
     fig.tight_layout()
     if rows > 1 or cols > 1:
         fig.subplots_adjust(wspace=max(0, float(xgap)), hspace=max(0, float(ygap)))
+    _fit_value_labels(fig, label_axes)
     # Run per-panel layout hooks last so axes edits win over default styling,
     # and the optional figure-level legend hook can replace the shared legend.
     for i, panel in enumerate(panels):
