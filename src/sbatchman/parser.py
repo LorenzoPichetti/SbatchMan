@@ -59,6 +59,10 @@ def parse_jobs_and_generate_sqlite_db(
       - emit any number of rows per job (list values)
       - emit rows into multiple tables from one job (multiple dict keys)
 
+    The parser script may also define `STATIC_DATA` as a dictionary, or as a
+    zero-argument function returning a dictionary, using the same
+    table_name -> row(s) format, for records that do not come from a job.
+
     Example
     -------
         def parse(job: sbm.Job) -> dict:
@@ -77,6 +81,18 @@ def parse_jobs_and_generate_sqlite_db(
 
     # Accumulate rows per table across all jobs before touching the DB.
     tables: Dict[str, List[Dict[str, Any]]] = {}
+
+    static_data = getattr(parser_module, "STATIC_DATA", None)
+    if callable(static_data):
+        static_data = static_data()
+    if static_data is not None:
+        if not isinstance(static_data, dict):
+            raise TypeError(
+                f"{parser} `STATIC_DATA` must be a dict or a zero-argument function "
+                f"returning a dict, got {type(static_data)!r}"
+            )
+        for table_name, rows in static_data.items():
+            tables.setdefault(table_name, []).extend(_normalize_rows(rows))
 
     for job in jobs_list(from_archived=True):
         try:

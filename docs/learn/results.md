@@ -75,6 +75,22 @@ This lets the user:
 - emit any number of rows per job (list values)
 - emit rows into multiple tables from one job (multiple dict keys)
 
+The parser script may also define `STATIC_DATA` for records that are not
+associated with a job. It can be either a dictionary in the same
+`table_name -> row(s)` format, or a zero-argument function that returns that
+dictionary. Static rows are loaded into the same tables as rows returned by
+`parse(job)`.
+
+```python
+STATIC_DATA = {
+    "experiments": [{"name": "baseline", "version": 1}],
+}
+
+# Or compute the static rows when the parser is loaded:
+def STATIC_DATA():
+    return {"metadata": {"source": "simulation"}}
+```
+
 Then, run
 
 ```bash
