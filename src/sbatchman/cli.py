@@ -685,9 +685,10 @@ def parse(job: sbm.Job) -> dict:\n
         "jobs": {"id": job.id, "status": job.status},\n
         "job_tags": [{"job_id": job.id, "tag": t} for t in job.tags],\n
     }\n
-The parser may also define STATIC_DATA as a table_name -> row(s) dictionary,\n
-or as a zero-argument function returning that dictionary. These rows are\n
-loaded into the same tables as rows returned by parse(job).\n
+The parser may also define STATIC_DATA as a table_name -> data dictionary,\n
+or as a zero-argument function returning that dictionary. Each table value\n
+may be one row dict, a list of row dicts, CSV text with a header, or a path\n
+to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
       """
     ),
   ),

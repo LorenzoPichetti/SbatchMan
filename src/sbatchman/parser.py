@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import sqlite3
 import traceback
 import pandas as pd
@@ -21,14 +22,26 @@ def _load_parser_module(parser: Path):
     return module
 
 
-def _normalize_rows(value: Union[Dict[str, Any], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Normalize a table's parse() output into a list of row dicts."""
+def _normalize_rows(value: Any) -> List[Dict[str, Any]]:
+    """Normalize table data into row dicts, reading CSV text or files as needed."""
     if isinstance(value, dict):
         return [value]
     if isinstance(value, list):
         return list(value)
+    if isinstance(value, Path):
+        return pd.read_csv(value).to_dict(orient="records")
+    if isinstance(value, str):
+        csv_path = Path(value).expanduser()
+        if csv_path.is_file():
+            return pd.read_csv(csv_path).to_dict(orient="records")
+        # Newlines or commas identify inline CSV content. Other strings are
+        # treated as file paths, preserving a useful error for missing files.
+        if "\n" in value or "\r" in value or "," in value:
+            return pd.read_csv(io.StringIO(value)).to_dict(orient="records")
+        return pd.read_csv(csv_path).to_dict(orient="records")
     raise TypeError(
-        f"Expected a dict (single row) or list of dicts (multiple rows), got {type(value)!r}"
+        "Expected a row dict, list of row dicts, CSV string, or CSV file path, "
+        f"got {type(value)!r}"
     )
 
 
@@ -60,8 +73,9 @@ def parse_jobs_and_generate_sqlite_db(
       - emit rows into multiple tables from one job (multiple dict keys)
 
     The parser script may also define `STATIC_DATA` as a dictionary, or as a
-    zero-argument function returning a dictionary, using the same
-    table_name -> row(s) format, for records that do not come from a job.
+    zero-argument function returning a dictionary. Each table value may be a
+    row dict, a list of row dicts, CSV text, or a path to a CSV file.
+    These records are loaded alongside rows returned by `parse(job)`.
 
     Example
     -------

@@ -77,13 +77,16 @@ This lets the user:
 
 The parser script may also define `STATIC_DATA` for records that are not
 associated with a job. It can be either a dictionary in the same
-`table_name -> row(s)` format, or a zero-argument function that returns that
-dictionary. Static rows are loaded into the same tables as rows returned by
-`parse(job)`.
+`table_name -> data` format, or a zero-argument function that returns that
+dictionary. Each table's data can be a single row dictionary, a list of row
+dictionaries, CSV text with a header row, or a path to a CSV file. CSV data is
+read as rows, then loaded into the same tables as rows returned by `parse(job)`.
 
 ```python
 STATIC_DATA = {
     "experiments": [{"name": "baseline", "version": 1}],
+    "measurements": "sample,value\na,1\nb,2\n",
+    "calibrations": "calibrations.csv",
 }
 
 # Or compute the static rows when the parser is loaded:
