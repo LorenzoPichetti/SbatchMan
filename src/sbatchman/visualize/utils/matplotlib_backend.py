@@ -189,20 +189,28 @@ def _label_bars(axis, style, bars, texts, err=None):
     _remember_value_labels(axis, labels)
 
 
+def _contrasting_text_color(rgb):
+    """Black or white, whichever has the higher WCAG 2 contrast ratio against
+    the sRGB color rgb (components 0..1)."""
+    linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in rgb]
+    luminance = .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
+    on_white = 1.05 / (luminance + .05)   # (L_light + 0.05) / (L_dark + 0.05), white L = 1
+    on_black = (luminance + .05) / .05    # black L = 0
+    return "white" if on_white > on_black else "black"
+
+
 def _label_cells(axis, trace, style, mesh, values, x_centers, y_centers):
-    """Write trace['text'] in the middle of each heatmap cell, in black or white
-    depending on how dark the cell's color is."""
+    """Write trace['text'] in the middle of each heatmap cell, in the text color
+    with the higher contrast against the cell."""
     np = _modules()[2]
-    axis.grid(False)   # grid lines would cross the numbers
+    axis._sbatchman_cell_labels = True   # _style_axes leaves the grid off: it would cross the numbers
     for row, texts in enumerate(trace.get("text") or []):
         for column, text in enumerate(texts):
             if not text or np.ma.is_masked(values[row, column]):
                 continue
-            r, g, b, _ = mesh.cmap(mesh.norm(values[row, column]))
-            dark = .299 * r + .587 * g + .114 * b < .5
+            color = _contrasting_text_color(mesh.cmap(mesh.norm(values[row, column]))[:3])
             axis.text(x_centers[column], y_centers[row], text, ha="center", va="center",
-                      fontsize=_value_label_style(style)["fontsize"],
-                      color="white" if dark else "black")
+                      fontsize=_value_label_style(style)["fontsize"], color=color)
 
 
 def _fit_value_labels(fig, axes):
@@ -469,7 +477,10 @@ def _style_axes(ax, right_ax, config, style, title=""):
         ax.tick_params(axis="y", labelrotation=float(y_angle))
     direction = {"outside": "out", "inside": "in"}.get(style.get("tick_dir"), style.get("tick_dir", "out"))
     ax.tick_params(axis="both", labelsize=style.get("tick_size", 10), direction=direction)
-    ax.grid(bool(style.get("grid", True)), color=style.get("grid_color", "#e6e6e6"), linewidth=.7)
+    if style.get("grid", True) and not getattr(ax, "_sbatchman_cell_labels", False):
+        ax.grid(True, color=style.get("grid_color", "#e6e6e6"), linewidth=.7)
+    else:
+        ax.grid(False)   # with line properties, matplotlib would turn the grid back on
     if style.get("mirror", True):
         ax.spines["top"].set_visible(True); ax.spines["right"].set_visible(True)
         if right_ax:
