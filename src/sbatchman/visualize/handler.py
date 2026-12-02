@@ -236,13 +236,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def launch_visualize_web_server(parser, presets, port=8765, plugins=None, csv_files=False,
-                                data_source=None):
+                                data_source=None, crab=False):
     if data_source is None:
         from sbatchman.config.project_config import get_project_root
-        from sbatchman.parser import parse_jobs_and_generate_sqlite_db
-
         output_path = get_project_root() / ("data_csv" if csv_files else "data.sqlite")
-        parse_jobs_and_generate_sqlite_db(parser=parser, output_path=output_path, csv_files=csv_files)
+        crab_config = Path.cwd() / "config.json"
+        if crab and crab_config.is_file():
+            from sbatchman.visualize.utils.crab import parse_crab_directory
+            parse_crab_directory(Path.cwd(), output_path, csv_files=csv_files)
+        else:
+            from sbatchman.parser import parse_jobs_and_generate_sqlite_db
+            parse_jobs_and_generate_sqlite_db(parser=parser, output_path=output_path, csv_files=csv_files)
         db.load_databases([output_path])
     else:
         db.load_databases([data_source])
@@ -250,7 +254,7 @@ def launch_visualize_web_server(parser, presets, port=8765, plugins=None, csv_fi
         log("No valid databases loaded. Exiting.", "error")
         raise SystemExit(1)
 
-    if data_source is None:
+    if data_source is None and not (crab and (Path.cwd() / "config.json").is_file()):
         REPARSE_SOURCES[Path(output_path).stem] = {
             "parser": parser, "output_path": output_path, "csv_files": csv_files,
         }

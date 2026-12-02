@@ -692,6 +692,11 @@ to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
       """
     ),
   ),
+  crab: bool = typer.Option(
+    False,
+    "--crab",
+    help="Parse CRAB experiment directories using the configured wrapper parsers.",
+  ),
   presets: Path = typer.Option(
     "plots.json",
     "--presets",
@@ -754,14 +759,17 @@ to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
       raise typer.Exit(1)
   else:
     parser = parser.expanduser().resolve()
-    if not parser.is_file():
-      console.print(f"[bold red]Parser script not found:[/bold red] {parser}")
+    crab_config = Path.cwd() / "config.json"
+    if crab and crab_config.is_file():
+      pass
+    elif not parser.is_file():
+      console.print(f"[bold yellow]Warning:[/bold yellow] Parser script not found: {parser}")
       raise typer.Exit(1)
 
   from sbatchman.visualize.handler import launch_visualize_web_server
   launch_visualize_web_server(
     parser, presets.expanduser().resolve(), csv_files=csv_files,
-    data_source=data_source,
+    data_source=data_source, crab=crab,
   )
 
 
