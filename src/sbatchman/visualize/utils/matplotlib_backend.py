@@ -677,7 +677,40 @@ def _marker_legend_handles(traces, color_map, Line2D, style, config):
     return handles
 
 
+# Gap between a reference line and its label, in points so it is the same on
+# linear and log axes at any data range. It is the gap to the text box on the
+# default side (above / right); the opposite side is shifted by
+# _label_box_slack so the visible gap to the glyphs matches.
+LINE_LABEL_GAP_Y_PT = 2  # horizontal lines: label above / below
+LINE_LABEL_GAP_X_PT = 3  # vertical lines: label right / left
+
+
+def _label_box_slack(text):
+    """Empty space between a text's bounding box and its glyphs, in points,
+    per side as drawn on screen: (left, bottom, right, top).
+
+    Matplotlib sizes each text line with the metrics of "lp", so the box always
+    leaves room below the baseline for descenders but little above capitals:
+    the two sides differ even for text without descenders. Rotation moves the
+    difference to other sides. The box comes from a probe Text and the glyphs
+    from a TextPath of the same string, both rotated about the baseline origin
+    so their extents are comparable.
+    """
+    from matplotlib.text import Text
+    from matplotlib.textpath import TextPath
+    from matplotlib.transforms import Affine2D, IdentityTransform
+    fig, prop, label, rotation = text.figure, text.get_fontproperties(), text.get_text(), text.get_rotation()
+    renderer = fig.canvas.get_renderer()
+    probe = Text(0, 0, label, fontproperties=prop, rotation=rotation, rotation_mode="anchor",
+                 ha="left", va="baseline", transform=IdentityTransform())
+    probe.set_figure(fig)
+    box = probe.get_window_extent(renderer).transformed(Affine2D().scale(72 / renderer.dpi))
+    ink = TextPath((0, 0), label, prop=prop).transformed(Affine2D().rotate_deg(rotation)).get_extents()
+    return ink.x0 - box.x0, ink.y0 - box.y0, box.x1 - ink.x1, box.y1 - ink.y1
+
+
 def _draw_reference_lines(ax, config):
+    from matplotlib.transforms import offset_copy
     styles = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-."}
     positions = {"start": .02, "center": .5, "end": .98}
     for axis, items in (("y", config.get("y_lines") or []), ("x", config.get("x_lines") or [])):
@@ -700,14 +733,34 @@ def _draw_reference_lines(ax, config):
             orientation = line.get("label_orientation", "auto")
             if orientation == "auto": orientation = "horizontal" if axis == "y" else "vertical"
             rotation = 90 if orientation == "vertical" else (45 if orientation == "diagonal" else 0)
+            side = line.get("label_side")
             if axis == "y":
-                ax.text(fraction, value, label, transform=ax.get_yaxis_transform(), color=color,
-                        rotation=rotation, ha={"start":"left", "center":"center", "end":"right"}.get(position, "right"),
-                        va="bottom", clip_on=True)
+                below = side == "below"
+                text = ax.text(fraction, value, label, color=color, rotation=rotation,
+                               ha={"start":"left", "center":"center", "end":"right"}.get(position, "right"),
+                               va="top" if below else "bottom", clip_on=True)
+                # Above, the box bottom is `pad` from the line; below, put the
+                # glyphs as far from it as they are above.
+                if below:
+                    _, bottom, _, top = _label_box_slack(text)
+                    offset = -(LINE_LABEL_GAP_Y_PT + bottom - top)
+                else:
+                    offset = LINE_LABEL_GAP_Y_PT
+                text.set_transform(offset_copy(ax.get_yaxis_transform(), fig=ax.figure, y=offset, units="points"))
             else:
-                ax.text(value, fraction, label, transform=ax.get_xaxis_transform(), color=color,
-                        rotation=rotation, ha="left", va={"start":"bottom", "center":"center", "end":"top"}.get(position, "top"),
-                        clip_on=True)
+                left = side == "left"
+                text = ax.text(value, fraction, label, color=color, rotation=rotation,
+                               ha="right" if left else "left",
+                               va={"start":"bottom", "center":"center", "end":"top"}.get(position, "top"),
+                               clip_on=True)
+                # Right, the box's left edge is `pad` from the line; left, put
+                # the glyphs as far from it as they are on the right.
+                if left:
+                    left_slack, _, right_slack, _ = _label_box_slack(text)
+                    offset = -(LINE_LABEL_GAP_X_PT + left_slack - right_slack)
+                else:
+                    offset = LINE_LABEL_GAP_X_PT
+                text.set_transform(offset_copy(ax.get_xaxis_transform(), fig=ax.figure, x=offset, units="points"))
 
 
 def render_matplotlib_plot(df, traces, config, style=None, title="",

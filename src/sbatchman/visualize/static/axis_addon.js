@@ -253,14 +253,18 @@
 
   const LINE_STYLES = ['solid', 'dash', 'dot', 'dashdot'];
   const LINE_POSITIONS = ['start', 'center', 'end'];
+  // Side of the line the label sits on; the first entry is the default.
+  const LINE_SIDES = {y: ['above', 'below'], x: ['right', 'left']};
   function defaultLine(axis) {
     return {value: '', color: axis === 'y' ? '#d62728' : '#1f77b4', linestyle: 'dash',
-      width: 1.5, label: '', label_orientation: 'auto', label_position: 'end'};
+      width: 1.5, label: '', label_orientation: 'auto', label_position: 'end', label_side: LINE_SIDES[axis][0]};
   }
   function normalizeLines(lines, axis) {
     return (Array.isArray(lines) ? lines : []).map(line => {
       const base = defaultLine(axis);
-      return line && typeof line === 'object' ? {...base, ...line} : {...base, value: line};
+      const merged = line && typeof line === 'object' ? {...base, ...line} : {...base, value: line};
+      if (!LINE_SIDES[axis].includes(merged.label_side)) merged.label_side = base.label_side;
+      return merged;
     });
   }
   function renderReferenceLines(id, axis) {
@@ -290,6 +294,11 @@
       orient.value = line.label_orientation;
       const position = document.createElement('select'); position.dataset.field = 'label_position';
       LINE_POSITIONS.forEach(value => position.add(new Option(value, value))); position.value = line.label_position;
+      const side = document.createElement('select'); side.dataset.field = 'label_side';
+      LINE_SIDES[axis].forEach(value => side.add(new Option(value, value))); side.value = line.label_side;
+      const labelPlacement = document.createElement('div');
+      labelPlacement.style.cssText = 'grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px';
+      labelPlacement.append(orient, position, side);
       const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×';
       remove.className = 'btn sm'; remove.title = 'Remove reference line';
       remove.addEventListener('click', () => {
@@ -298,11 +307,11 @@
         renderReferenceLines(id, axis);
       });
       [[coord, 'Coordinate'], [color, 'Line color'], [style, 'Line style'], [width, 'Line width'],
-        [label, 'Label'], [orient, 'Label orientation'], [position, 'Label position']].forEach(([el, title]) => {
+        [label, 'Label'], [orient, 'Label orientation'], [position, 'Label position'], [side, 'Label side']].forEach(([el, title]) => {
         el.title = title; el.addEventListener('input', () => { st[key] = readReferenceLines(id, axis); });
         el.addEventListener('change', () => { st[key] = readReferenceLines(id, axis); });
       });
-      row.append(coord, color, remove, style, width, label, orient, position);
+      row.append(coord, color, remove, style, width, label, labelPlacement);
       host.appendChild(row);
     });
   }
