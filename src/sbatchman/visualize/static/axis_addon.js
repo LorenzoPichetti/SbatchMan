@@ -7,9 +7,9 @@
 // gatherPlotPayload/getNodeConfig/applyNodeConfig rather than editing them.
 (function () {
   const NUM_FIELDS = ['xMin', 'xMax', 'yMin', 'yMax', 'y2Min', 'y2Max'];
-  const BOOL_FIELDS = ['xReversed', 'yReversed'];
-  const SEL_FIELDS = ['errorY', 'errorYLow', 'errorYHigh'];   // column pickers, populated from st.columns
-  const TEXT_FIELDS = ['y2Label'];
+  const BOOL_FIELDS = ['xReversed', 'yReversed', 'valueLabels'];
+  const SEL_FIELDS = ['errorY', 'errorYLow', 'errorYHigh', 'valueLabelColumn'];   // column pickers, populated from st.columns
+  const TEXT_FIELDS = ['y2Label', 'valueLabelFormat'];
   const LINE_FIELDS = ['xLines', 'yLines'];
 
   // --- state defaults --------------------------------------------------
@@ -85,6 +85,14 @@
           <input type="radio" name="error-style-${id}" value="band" style="width:auto"> Shaded band
         </label>
       </label>
+
+      <div class="b-col-title" style="margin-top:10px" data-tip="Write a value next to every point, bar or heatmap cell: the plotted value, or any column of the query (e.g. the speedup over a baseline)">Value labels</div>
+      <label style="display:flex;gap:6px;align-items:center">
+        <input type="checkbox" id="value-labels-${id}" style="width:auto;margin:0"> Write each value on the plot
+      </label>
+      <label style="margin-top:4px">Label column</label>
+      <select id="value-label-column-${id}"><option value="">— plotted value —</option></select>
+      <input type="text" id="value-label-format-${id}" placeholder="format, e.g. {value:.2f}x" style="margin-top:4px">
     </div>`;
   };
 
@@ -111,10 +119,15 @@
     });
     const xr = document.getElementById(`x-reversed-${id}`); if (xr) xr.checked = !!st.xReversed;
     const yr = document.getElementById(`y-reversed-${id}`); if (yr) yr.checked = !!st.yReversed;
+    const vl = document.getElementById(`value-labels-${id}`); if (vl) vl.checked = !!st.valueLabels;
+    f(`value-label-format-${id}`, st.valueLabelFormat);
     const styleRadio = document.querySelector(`input[name="error-style-${id}"][value="${st.errorStyle || 'bars'}"]`);
     if (styleRadio) styleRadio.checked = true;
     if (st.columns && st.columns.length) populateAxisAddonSelects(id);
-    setTimeout(() => { f(`error-y-${id}`, st.errorY); f(`error-y-low-${id}`, st.errorYLow); f(`error-y-high-${id}`, st.errorYHigh); }, 0);
+    setTimeout(() => {
+      f(`error-y-${id}`, st.errorY); f(`error-y-low-${id}`, st.errorYLow); f(`error-y-high-${id}`, st.errorYHigh);
+      f(`value-label-column-${id}`, st.valueLabelColumn);
+    }, 0);
   };
 
   // runShow(id) (app.js) re-runs the SQL query and, on success, calls
@@ -130,12 +143,13 @@
   window.runShow = function (id) {
     return _runShow(id).then(result => {
       const st = getState(id);
-      if (st && st._pendingErrorRestore) {
-        const { errorY, errorYLow, errorYHigh } = st._pendingErrorRestore;
+      if (st && st._pendingColumnRestore) {
+        const { errorY, errorYLow, errorYHigh, valueLabelColumn } = st._pendingColumnRestore;
         populateAxisAddonSelects(id);
         const f = (sid, val) => { const el = document.getElementById(`${sid}-${id}`); if (el && val) el.value = val; };
         f('error-y', errorY); f('error-y-low', errorYLow); f('error-y-high', errorYHigh);
-        delete st._pendingErrorRestore;
+        f('value-label-column', valueLabelColumn);
+        delete st._pendingColumnRestore;
       }
       return result;
     });
@@ -144,11 +158,12 @@
   function populateAxisAddonSelects(id) {
     const st = getState(id);
     const opt = (val, label) => { const o = document.createElement('option'); o.value = val; o.textContent = label ?? val; return o; };
-    [`error-y-${id}`, `error-y-low-${id}`, `error-y-high-${id}`].forEach(sid => {
+    [[`error-y-${id}`, '— none —'], [`error-y-low-${id}`, '— none —'], [`error-y-high-${id}`, '— none —'],
+     [`value-label-column-${id}`, '— plotted value —']].forEach(([sid, empty]) => {
       const sel = document.getElementById(sid); if (!sel) return;
       const prev = sel.value;
       sel.innerHTML = '';
-      sel.appendChild(opt('', '— none —'));
+      sel.appendChild(opt('', empty));
       (st.columns || []).forEach(c => sel.appendChild(opt(c)));
       if ((st.columns || []).includes(prev)) sel.value = prev;
     });
@@ -200,6 +215,9 @@
       x_lines: st?.xLines || [], y_lines: st?.yLines || [],
       error_y: numOrUndef(g('error-y')), error_y_low: numOrUndef(g('error-y-low')), error_y_high: numOrUndef(g('error-y-high')),
       error_style: (document.querySelector(`input[name="error-style-${id}"]:checked`) || {}).value || 'bars',
+      value_labels: !!(g('value-labels') && g('value-labels').checked),
+      value_label_column: numOrUndef(g('value-label-column')),
+      value_label_format: numOrUndef(g('value-label-format')),
     });
     return payload;
   };
@@ -224,6 +242,8 @@
       yLines: readReferenceLines(id, 'y').filter(line => Number.isFinite(line.value)),
       errorY: v(g('error-y')), errorYLow: v(g('error-y-low')), errorYHigh: v(g('error-y-high')),
       errorStyle: (document.querySelector(`input[name="error-style-${id}"]:checked`) || {}).value,
+      valueLabels: (g('value-labels') && g('value-labels').checked) || undefined,
+      valueLabelColumn: v(g('value-label-column')), valueLabelFormat: v(g('value-label-format')),
     };
     if (!extra.xLines.length) delete extra.xLines;
     if (!extra.yLines.length) delete extra.yLines;
@@ -305,30 +325,35 @@
     _applyNodeConfig(id, cfg);
     const st = getState(id);
     if (!st || !cfg) return;
-    ['xMin', 'xMax', 'yMin', 'yMax', 'y2Label', 'y2Min', 'y2Max', 'errorY', 'errorYLow', 'errorYHigh', 'errorStyle']
+    ['xMin', 'xMax', 'yMin', 'yMax', 'y2Label', 'y2Min', 'y2Max', 'errorY', 'errorYLow', 'errorYHigh', 'errorStyle',
+     'valueLabelColumn', 'valueLabelFormat']
       .forEach(k => { st[k] = cfg[k] ?? st[k]; });
-    st.xReversed = !!cfg.xReversed; st.yReversed = !!cfg.yReversed;
+    st.xReversed = !!cfg.xReversed; st.yReversed = !!cfg.yReversed; st.valueLabels = !!cfg.valueLabels;
     st.y2Cols = cfg.y2Cols || [];
     st.xLines = normalizeLines(cfg.xLines, 'x');
     st.yLines = normalizeLines(cfg.yLines, 'y');
     const f = (sid, val) => { const el = document.getElementById(`${sid}-${id}`); if (el && val !== undefined) el.value = val; };
     f('x-min', cfg.xMin || ''); f('x-max', cfg.xMax || ''); f('y-min', cfg.yMin || ''); f('y-max', cfg.yMax || '');
     f('y2-label', cfg.y2Label || ''); f('y2-min', cfg.y2Min || ''); f('y2-max', cfg.y2Max || '');
+    f('value-label-format', cfg.valueLabelFormat || '');
+    const vl = document.getElementById(`value-labels-${id}`); if (vl) vl.checked = !!cfg.valueLabels;
     renderReferenceLines(id, 'x'); renderReferenceLines(id, 'y');
     const xr = document.getElementById(`x-reversed-${id}`); if (xr) xr.checked = !!cfg.xReversed;
     const yr = document.getElementById(`y-reversed-${id}`); if (yr) yr.checked = !!cfg.yReversed;
     const styleRadio = document.querySelector(`input[name="error-style-${id}"][value="${cfg.errorStyle || 'bars'}"]`);
     if (styleRadio) styleRadio.checked = true;
-    // Column-dependent selects (error-y/-low/-high) can't be restored until
-    // the columns exist, which only happens once runShow's query resolves —
-    // see the runShow wrapper above, which applies this the moment it does.
-    // If there's no SQL to run (so runShow never fires), populate immediately
-    // from whatever columns the state already has.
+    // Column-dependent selects (error-y/-low/-high, value-label-column) can't be
+    // restored until the columns exist, which only happens once runShow's query
+    // resolves — see the runShow wrapper above, which applies this the moment it
+    // does. If there's no SQL to run (so runShow never fires), populate
+    // immediately from whatever columns the state already has.
     if (cfg.sql && cfg.sql.trim()) {
-      st._pendingErrorRestore = { errorY: cfg.errorY, errorYLow: cfg.errorYLow, errorYHigh: cfg.errorYHigh };
+      st._pendingColumnRestore = { errorY: cfg.errorY, errorYLow: cfg.errorYLow, errorYHigh: cfg.errorYHigh,
+                                   valueLabelColumn: cfg.valueLabelColumn };
     } else {
       populateAxisAddonSelects(id);
       f('error-y', cfg.errorY || ''); f('error-y-low', cfg.errorYLow || ''); f('error-y-high', cfg.errorYHigh || '');
+      f('value-label-column', cfg.valueLabelColumn || '');
     }
   };
 })();

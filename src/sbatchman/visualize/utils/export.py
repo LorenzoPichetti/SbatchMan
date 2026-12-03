@@ -53,6 +53,9 @@ def _panel_payload(node_cfg: dict, style: dict | None) -> dict:
         "x_lines": node_cfg.get("xLines", []), "y_lines": node_cfg.get("yLines", []),
         "error_y": node_cfg.get("errorY", ""), "error_y_low": node_cfg.get("errorYLow", ""),
         "error_y_high": node_cfg.get("errorYHigh", ""), "error_style": node_cfg.get("errorStyle") or "bars",
+        "value_labels": bool(node_cfg.get("valueLabels")),
+        "value_label_column": node_cfg.get("valueLabelColumn", ""),
+        "value_label_format": node_cfg.get("valueLabelFormat", ""),
         **extra,
     }
     return {"database": node_cfg.get("database", ""), "sql": node_cfg.get("sql", ""),

@@ -96,6 +96,35 @@ def _error_y(cfg, ci, pts):
     return None
 
 
+def format_value_label(cfg, value):
+    """One value label. config['value_label_format'] is a str.format template
+    with a {value} placeholder (e.g. '{value:.2f}x'); without one, numbers
+    print as whole numbers from 100 up and with 3 significant digits below."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return ""
+    template = cfg.get("value_label_format")
+    if template:
+        try:
+            return str(template).format(value=value)
+        except (KeyError, ValueError, IndexError, TypeError) as exc:
+            raise ValueError(
+                f"Invalid value label format {template!r}: use a {{value}} placeholder, "
+                "e.g. '{value:.2f}x'."
+            ) from exc
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+        return f"{value:.0f}" if abs(value) >= 100 else f"{value:.3g}"
+    return str(value)
+
+
+def _value_label_column(cfg, ci, plotted):
+    """The column whose values label the points: config['value_label_column'],
+    or the plotted value (y for line/scatter/bar, z for a heatmap)."""
+    column = cfg.get("value_label_column") or plotted
+    if column not in ci:
+        raise ValueError(f"Value label column '{column}' is not in the query result.")
+    return column
+
+
 def _xy(df, cfg, kind):
     """Shared engine for line / scatter / bar: groups x y-columns -> traces."""
     ci = {c: i for i, c in enumerate(df["columns"])}; rows = df["rows"]
@@ -180,6 +209,11 @@ def _xy(df, cfg, kind):
         color_key = (tuple(color_groups), color_values) if color_groups and gr else y
         shared_color = (_category_style(category_styles, "color", color_groups, color_values)
                         if color_groups and gr else None)
+        label_column = _value_label_column(cfg, ci, y) if cfg.get("value_labels") else None
+
+        def value_labels(rows):
+            return [format_value_label(cfg, r[ci[label_column]]) for r in rows]
+
         if kind == "bar":
             t = {"type": "bar", "name": name, "x": xs, "y": yv, "_ycol": y,
                  "marker": {"color": color, "line": {"width": 0.8, "color": "#333"}},
@@ -189,6 +223,8 @@ def _xy(df, cfg, kind):
             if t_dash_value is not None: t["_legend_dash_value"] = t_dash_value
             if marker_items: t["_legend_marker_items"] = list(marker_items.items())
             if err: t["error_y"] = err
+            if label_column:
+                t["text"], t["textposition"] = value_labels(pts), "outside"
             return [t]
         t = {"type": "scatter", "mode": cfg.get("mode", "lines+markers") if kind == "line" else "markers",
              "name": name, "x": xs, "y": yv, "_ycol": y,
@@ -205,6 +241,10 @@ def _xy(df, cfg, kind):
         if marker_items: t["_legend_marker_items"] = list(marker_items.items())
         if t_color_label is not None: t["_legend_color_label"] = t_color_label
         if t_dash_value is not None: t["_legend_dash_value"] = t_dash_value
+        if label_column:
+            # Plotly draws the text itself; the Matplotlib backend reads it back.
+            t["mode"] += "+text"
+            t["text"], t["textposition"], t["cliponaxis"] = value_labels(pts), "top center", False
 
         if kind == "line" and marker_by:
             # Each marker category is its own line series. This connects its
@@ -226,6 +266,8 @@ def _xy(df, cfg, kind):
                 segment["marker"]["symbol"] = symbol
                 marker_label = legend_fields(marker_by, marker_key)
                 segment["_legend_marker_items"] = [(marker_label, symbol)]
+                if label_column:
+                    segment["text"] = value_labels(run_pts)
 
                 run_err = _error_y(cfg, ci, run_pts)
                 if band and run_err:
@@ -314,7 +356,10 @@ def plot_histogram(df, cfg):
     ci = {c: i for i, c in enumerate(df["columns"])}; x = cfg.get("x")
     if not x: raise ValueError("Histogram requires an x column.")
     pts = _drop_unplottable(df["rows"], ci, x, cfg.get("x_scale") in ("log", "log2"))
-    return [{"type": "histogram", "name": x, "x": [r[ci[x]] for r in pts], "nbinsx": int(cfg.get("nbinsx", 30))}]
+    trace = {"type": "histogram", "name": x, "x": [r[ci[x]] for r in pts], "nbinsx": int(cfg.get("nbinsx", 30))}
+    if cfg.get("value_labels"):
+        trace["texttemplate"] = "%{y}"   # the count of each bin
+    return [trace]
 
 
 def _dist(kind):
@@ -345,6 +390,8 @@ def plot_heatmap(df, cfg):
     xs = sorted({r[ci[x]] for r in rows}); ys = sorted({r[ci[y]] for r in rows})
     xi, yi = {v: i for i, v in enumerate(xs)}, {v: i for i, v in enumerate(ys)}
     mat = [[None] * len(xs) for _ in ys]
+    label_column = _value_label_column(cfg, ci, z) if cfg.get("value_labels") else None
+    text = [[""] * len(xs) for _ in ys]
     for r in rows:
         value = r[ci[z]]
         if value is None or (isinstance(value, str) and value.strip().lower() in ("", "na", "n/a", "nan", "null")):
@@ -360,7 +407,12 @@ def plot_heatmap(df, cfg):
             if math.isnan(value):
                 value = None
         mat[yi[r[ci[y]]]][xi[r[ci[x]]]] = value
+        if label_column:
+            text[yi[r[ci[y]]]][xi[r[ci[x]]]] = format_value_label(
+                cfg, value if label_column == z else r[ci[label_column]])
     trace = {"type": "heatmap", "x": xs, "y": ys, "z": mat, "colorscale": "Viridis"}
+    if label_column:
+        trace["text"], trace["texttemplate"] = text, "%{text}"
     z_label = str(cfg.get("z_label") or "").strip()
     if z_label:
         trace["colorbar"] = {"title": {"text": z_label}}
