@@ -108,17 +108,3 @@ select the renderer in the figure toolbar. The selection is saved in workspace
 JSON files. Both backends use the same query, transform, axes, grouping, and
 style controls; the Matplotlib backend returns PNG and SVG images from the
 server.
-
-### Value labels
-
-"Axis details → Value labels" writes a value next to every point of a line or
-scatter chart, past the end of every bar, on every histogram bin (its count) and
-in the middle of every heatmap cell. By default the label is the plotted value
-(y, or z for a heatmap); "Label column" picks any other column of the query
-instead, e.g. the speedup over a baseline computed in the transform script, so a
-bar chart of run times can carry `2.50x` above each bar. "format" is a Python
-`str.format` template with a `{value}` placeholder (`{value:.2f}x`, `{value:,}`);
-left empty, numbers print as whole numbers from 100 up and with three significant
-digits below. The Matplotlib backend raises the y range until every label fits
-inside the axes, unless y min / y max are set. In a workspace JSON the fields are
-`valueLabels`, `valueLabelColumn` and `valueLabelFormat`.
