@@ -333,8 +333,8 @@
     st.xLines = normalizeLines(cfg.xLines, 'x');
     st.yLines = normalizeLines(cfg.yLines, 'y');
     const f = (sid, val) => { const el = document.getElementById(`${sid}-${id}`); if (el && val !== undefined) el.value = val; };
-    f('x-min', cfg.xMin || ''); f('x-max', cfg.xMax || ''); f('y-min', cfg.yMin || ''); f('y-max', cfg.yMax || '');
-    f('y2-label', cfg.y2Label || ''); f('y2-min', cfg.y2Min || ''); f('y2-max', cfg.y2Max || '');
+    f('x-min', cfg.xMin ?? ''); f('x-max', cfg.xMax ?? ''); f('y-min', cfg.yMin ?? ''); f('y-max', cfg.yMax ?? '');
+    f('y2-label', cfg.y2Label || ''); f('y2-min', cfg.y2Min ?? ''); f('y2-max', cfg.y2Max ?? '');
     f('value-label-format', cfg.valueLabelFormat || '');
     const vl = document.getElementById(`value-labels-${id}`); if (vl) vl.checked = !!cfg.valueLabels;
     renderReferenceLines(id, 'x'); renderReferenceLines(id, 'y');
