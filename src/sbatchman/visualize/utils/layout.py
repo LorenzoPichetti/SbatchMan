@@ -235,17 +235,20 @@ def build_layout(config, overrides=None, traces=None, style=None):
                 if orientation == "auto": orientation = "horizontal" if axis == "y" else "vertical"
                 angle = 90 if orientation == "vertical" else (45 if orientation == "diagonal" else 0)
                 annotation = {"_reference_line": True, "text": label, "showarrow": False,
-                              "textangle": angle, "font": {"color": color},
-                              "xanchor": "center", "yanchor": "middle"}
+                              "textangle": angle, "font": {"color": color}}
+                # Same gap as the Matplotlib backend (2 pt / 3 pt), in px at 96 dpi.
+                side = line.get("label_side")
                 if axis == "y":
+                    below = side == "below"
                     annotation.update(x=fraction, xref="x domain",
                                       xanchor={"start": "left", "center": "center", "end": "right"}.get(position, "right"),
-                                      y=value, yref="y",
-                                      yshift=8 if position != "start" else -8)
+                                      y=value, yref="y", yanchor="top" if below else "bottom",
+                                      yshift=-3 if below else 3)
                 else:
-                    annotation.update(x=value, xref="x", y=fraction, yref="y domain",
-                                      yanchor={"start": "bottom", "center": "middle", "end": "top"}.get(position, "top"),
-                                      xshift=8 if position != "start" else -8)
+                    left = side == "left"
+                    annotation.update(x=value, xref="x", xanchor="right" if left else "left",
+                                      xshift=-4 if left else 4, y=fraction, yref="y domain",
+                                      yanchor={"start": "bottom", "center": "middle", "end": "top"}.get(position, "top"))
                 annotations.append(annotation)
     layout = {"title": {"text": config.get("title", ""), "x": 0.02, "xanchor": "left", "pad": {"t": 8, "b": 8}},
               "xaxis": xaxis, "yaxis": yaxis, "barmode": config.get("barmode", "group"),
