@@ -2,6 +2,7 @@
 import importlib.util
 import math
 import numbers
+import statistics
 from pathlib import Path
 from typing import List, Optional
 from .core import log
@@ -362,18 +363,54 @@ def plot_histogram(df, cfg):
     return [trace]
 
 
+def _is_finite_real(v):
+    return isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _box_value_labels(cfg, ci, pts, x, y, index):
+    """A text-only scatter trace with one label per box: the median of the
+    value-label column, just above the box's highest point (its top outlier
+    or upper whisker, i.e. the maximum). '_box_x' holds the box categories;
+    without an x column Plotly puts a box at its name on a category axis and
+    at its trace index otherwise."""
+    label_column = _value_label_column(cfg, ci, y)
+    groups = {}
+    for r in pts:
+        groups.setdefault(r[ci[x]] if x and x in ci else y, []).append(r)
+    xs, tops, texts = [], [], []
+    for key, rows in groups.items():
+        top = [r[ci[y]] for r in rows if _is_finite_real(r[ci[y]])]
+        if not top:
+            continue
+        values = [v for v in (r[ci[label_column]] for r in rows)
+                  if v is not None and not (isinstance(v, float) and not math.isfinite(v))]
+        if not all(_is_finite_real(v) for v in values):
+            raise ValueError(f"Value label column '{label_column}' must be numeric for box plots.")
+        xs.append(key); tops.append(max(top))
+        texts.append(format_value_label(cfg, statistics.median(values)) if values else "")
+    positions = xs if x and x in ci or cfg.get("x_scale") == "category" else [index] * len(xs)
+    return {"type": "scatter", "mode": "markers+text", "name": f"{y} (value labels)",
+            "x": positions, "_box_x": xs, "y": tops, "text": texts, "textposition": "top center",
+            "cliponaxis": False,
+            "marker": {"opacity": 0}, "textfont": {"color": "#404040"},
+            "showlegend": False, "hoverinfo": "skip",
+            "_ycol": y, "_series_color_key": y, "_box_value_labels": True}
+
+
 def _dist(kind):
     def fn(df, cfg):
         ci = {c: i for i, c in enumerate(df["columns"])}; x, ys = cfg.get("x"), _ys(cfg)
         if not ys: raise ValueError(f"{kind} plot requires at least one y column.")
         out = []
-        for y in ys:
+        for i, y in enumerate(ys):
             pts = _drop_unplottable(df["rows"], ci, y, cfg.get("y_scale") in ("log", "log2"))
             t = {"type": kind, "name": y, "y": [r[ci[y]] for r in pts],
-                 "line": {"width": 1.5, "color": _color(len(out))}}
+                 "line": {"width": 1.5, "color": _color(i)}}
             if kind == "violin": t.update(box={"visible": True}, meanline={"visible": True})
             if x and x in ci: t["x"] = [r[ci[x]] for r in pts]
             out.append(t)
+            if kind == "box" and cfg.get("value_labels"):
+                out.append(_box_value_labels(cfg, ci, pts, x, y, i))
         return out
     return fn
 

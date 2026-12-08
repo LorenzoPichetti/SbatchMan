@@ -189,6 +189,22 @@ def _label_bars(axis, style, bars, texts, err=None):
     _remember_value_labels(axis, labels)
 
 
+def _label_boxes(ax, axis, trace, style):
+    """Write trace['text'] above each box's highest point, clear of an outlier
+    marker there; trace['_box_x'] holds the box categories."""
+    import matplotlib
+    slots = {v: i for i, v in enumerate(getattr(ax, "_sbatchman_bar_x", None) or [])}
+    offset = matplotlib.rcParams["boxplot.flierprops.markersize"] / 2 + 2
+    labels = []
+    for xv, top, text in zip(trace.get("_box_x") or [], trace.get("y") or [], trace.get("text") or []):
+        if not text or top is None or not math.isfinite(top) or xv not in slots:
+            continue
+        labels.append(axis.annotate(text, (slots[xv], top), textcoords="offset points",
+                                    xytext=(0, offset), ha="center", va="bottom",
+                                    **_value_label_style(style)))
+    _remember_value_labels(axis, labels)
+
+
 def _contrasting_text_color(rgb):
     """Black or white, whichever has the higher WCAG 2 contrast ratio against
     the sRGB color rgb (components 0..1)."""
@@ -256,6 +272,9 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
     y2 = config.get("y2") or []
     y2 = {y2} if isinstance(y2, str) else set(y2)
     axis = right_ax if trace.get("yaxis") == "y2" or trace.get("_ycol") in y2 else ax
+    if trace.get("_box_value_labels"):
+        _label_boxes(ax, axis, trace, style)
+        return None
     x, y = trace.get("x"), trace.get("y")
     numeric_y = [np.nan if value is None else value for value in (y or [])]
     line = trace.get("line") or {}
