@@ -121,6 +121,8 @@ def export_workspace(workspace: dict, out_dir="figures", formats=("png",), style
                     "share_x_label": share_x_label, "share_y_label": share_y_label,
                     "share_legend": grid.get("shareLegend", True), "group_by": group_by,
                     "facet_axis": grid.get("facetAxis", "cols"), "facet_count": grid.get("facetCount", grid.get("cols", 1)),
+                    "facet_column_axes": grid.get("facetColumnAxes", {}),
+                    "facet_sort_directions": grid.get("facetSortDirections", {}),
                     "facet_label_format": grid.get("facetLabelFormat", "{column}={value}"),
                     "xgap": grid.get("xgap") if grid.get("xgap") is not None else 0.10,
                     "ygap": grid.get("ygap") if grid.get("ygap") is not None else 0.16,

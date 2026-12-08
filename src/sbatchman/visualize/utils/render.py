@@ -1,5 +1,6 @@
 """High-level pipeline: SQL -> pandas transform -> traces -> layout -> style.
 The HTTP handler only needs render_plot / render_grid / run_preview."""
+from functools import cmp_to_key
 from . import styles
 from .core import (load_custom_plot_script, log, make_script_logger,
                    run_custom_plot_script, run_layout_script,
@@ -35,6 +36,35 @@ def _facet_title(group_by, values, template):
         except (KeyError, ValueError, IndexError):
             parts.append(f"{col}={value}")
     return ", ".join(parts)
+
+
+def _facet_layout(group_by, groups, default_axis, column_axes, sort_directions):
+    directions = sort_directions if isinstance(sort_directions, dict) else {}
+    def compare_values(left, right, columns):
+        for i, col in enumerate(columns):
+            a, b = left[i], right[i]
+            try:
+                result = (a > b) - (a < b)
+            except TypeError:
+                a, b = str(a), str(b)
+                result = (a > b) - (a < b)
+            if result:
+                return -result if directions.get(col) == "desc" else result
+        return 0
+    keys = sorted(groups, key=cmp_to_key(lambda a, b: compare_values(a, b, group_by)))
+    axes = column_axes if isinstance(column_axes, dict) else {}
+    if not any(axes.get(col) in ("rows", "cols") for col in group_by):
+        return keys, None
+    row_cols = [c for c in group_by if axes.get(c, default_axis) == "rows"]
+    col_cols = [c for c in group_by if axes.get(c, default_axis) != "rows"]
+    positions = {col: i for i, col in enumerate(group_by)}
+    # Keep original scalar values here so numeric columns sort numerically
+    # (for example 2 before 10), while the comparator handles mixed types.
+    axis_key = lambda key, columns: tuple(key[positions[col]] for col in columns)
+    row_keys = sorted({axis_key(k, row_cols) for k in keys}, key=cmp_to_key(lambda a, b: compare_values(a, b, row_cols))) or [()]
+    col_keys = sorted({axis_key(k, col_cols) for k in keys}, key=cmp_to_key(lambda a, b: compare_values(a, b, col_cols))) or [()]
+    by_axes = {(axis_key(k, row_cols), axis_key(k, col_cols)): k for k in keys}
+    return [by_axes.get((r, c)) for r in row_keys for c in col_keys], (len(row_keys), len(col_keys))
 
 
 def run_pipeline(database, sql, transform_script="", full=False):
@@ -402,8 +432,14 @@ def render_grid(p):
             groups.setdefault(key, []).append(row)
         if not groups:
             raise ValueError("Panel 1 query returned no rows to group.")
+        facet_axis = p.get("facet_axis", "cols")
+        ordered_keys, bound_shape = _facet_layout(group_by, groups, facet_axis, p.get("facet_column_axes", {}), p.get("facet_sort_directions", {}))
         panels = []
-        for values, rows_for_group in groups.items():
+        for values in ordered_keys:
+            rows_for_group = groups.get(values, []) if values is not None else []
+            if values is None:
+                # A blank cell preserves row/column placement for sparse combinations.
+                values = tuple(None for _ in group_by)
             panel = dict(source)
             panel["config"] = dict(source.get("config", {}))
             label = _facet_title(group_by, values, p.get("facet_label_format", "{column}={value}"))
@@ -419,14 +455,16 @@ def render_grid(p):
                                     "truncated": source_df.get("truncated", False)}
             panels.append(panel)
         count = len(panels)
-        facet_axis = p.get("facet_axis", "cols")
-        facet_count = int(p.get("facet_count", cols if facet_axis == "cols" else rows))
-        if facet_count < 1 or facet_count > 12:
-            raise ValueError("Data-driven grid row/column count must be between 1 and 12.")
-        if facet_axis == "rows":
-            rows, cols = facet_count, math.ceil(count / facet_count)
+        if bound_shape:
+            rows, cols = bound_shape
         else:
-            cols, rows = facet_count, math.ceil(count / facet_count)
+            facet_count = int(p.get("facet_count", cols if facet_axis == "cols" else rows))
+            if facet_count < 1 or facet_count > 12:
+                raise ValueError("Data-driven grid row/column count must be between 1 and 12.")
+            if facet_axis == "rows":
+                rows, cols = facet_count, math.ceil(count / facet_count)
+            else:
+                cols, rows = facet_count, math.ceil(count / facet_count)
         if rows > 12 or cols > 12:
             raise ValueError(f"Grouping produced {count} panels; the grid supports at most 12 rows and 12 columns.")
         doms = grid_domains(rows, cols,
@@ -653,8 +691,13 @@ def _render_matplotlib_grid(p):
             groups.setdefault(tuple(row[index] for index in indexes), []).append(row)
         if not groups:
             raise ValueError("Panel 1 query returned no rows to group.")
+        facet_axis = p.get("facet_axis", "cols")
+        ordered_keys, bound_shape = _facet_layout(group_by, groups, facet_axis, p.get("facet_column_axes", {}), p.get("facet_sort_directions", {}))
         panels = []
-        for values, group_rows in groups.items():
+        for values in ordered_keys:
+            group_rows = groups.get(values, []) if values is not None else []
+            if values is None:
+                values = tuple(None for _ in group_by)
             panel = dict(source)
             panel["config"] = dict(source.get("config", {}))
             label = _facet_title(group_by, values, p.get("facet_label_format", "{column}={value}"))
@@ -666,14 +709,16 @@ def _render_matplotlib_grid(p):
             panel["_grouped_df"] = {"columns": source_df["columns"], "rows": group_rows,
                                     "truncated": source_df.get("truncated", False)}
             panels.append(panel)
-        facet_axis = p.get("facet_axis", "cols")
-        facet_count = int(p.get("facet_count", cols if facet_axis == "cols" else rows))
-        if facet_count < 1 or facet_count > 12:
-            raise ValueError("Data-driven grid row/column count must be between 1 and 12.")
-        if facet_axis == "rows":
-            rows, cols = facet_count, math.ceil(len(panels) / facet_count)
+        if bound_shape:
+            rows, cols = bound_shape
         else:
-            cols, rows = facet_count, math.ceil(len(panels) / facet_count)
+            facet_count = int(p.get("facet_count", cols if facet_axis == "cols" else rows))
+            if facet_count < 1 or facet_count > 12:
+                raise ValueError("Data-driven grid row/column count must be between 1 and 12.")
+            if facet_axis == "rows":
+                rows, cols = facet_count, math.ceil(len(panels) / facet_count)
+            else:
+                cols, rows = facet_count, math.ceil(len(panels) / facet_count)
         if rows > 12 or cols > 12:
             raise ValueError(f"Grouping produced {len(panels)} panels; the grid supports at most 12 rows and 12 columns.")
     else:

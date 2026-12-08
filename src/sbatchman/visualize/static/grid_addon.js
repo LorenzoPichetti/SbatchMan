@@ -18,6 +18,8 @@
     if (g.panelLabels === undefined) g.panelLabels = false;
     if (g.facetByGroup === undefined) g.facetByGroup = false;
     if (!Array.isArray(g.facetGroupCols)) g.facetGroupCols = [];
+    if (!g.facetColumnAxes || typeof g.facetColumnAxes !== 'object') g.facetColumnAxes = {};
+    if (!g.facetSortDirections || typeof g.facetSortDirections !== 'object') g.facetSortDirections = {};
     if (!g.facetAxis) g.facetAxis = 'cols';
     if (!g.facetCount) g.facetCount = 2;
     if (g.figureWidth === undefined) g.figureWidth = 0;
@@ -51,6 +53,8 @@
       shareLegend: g.shareLegend !== false,
       facetGroupCols: g.facetGroupCols, facetAxis: g.facetAxis, facetCount: g.facetCount,
       groupBy: g.facetGroupCols,
+      facetColumnAxes: g.facetColumnAxes,
+      facetSortDirections: g.facetSortDirections,
       figureWidth: g.figureWidth, figureHeight: g.figureHeight,
       subplotWidth: g.subplotWidth, subplotHeight: g.subplotHeight,
       facetLabelFormat: g.facetLabelFormat,
@@ -74,6 +78,8 @@
       shareLegend: cfg.grid.shareLegend !== false,
       facetGroupCols: Array.isArray(cfg.grid.groupBy) ? cfg.grid.groupBy :
         (Array.isArray(cfg.grid.facetGroupCols) ? cfg.grid.facetGroupCols : []),
+      facetColumnAxes: cfg.grid.facetColumnAxes && typeof cfg.grid.facetColumnAxes === 'object' ? cfg.grid.facetColumnAxes : {},
+      facetSortDirections: cfg.grid.facetSortDirections && typeof cfg.grid.facetSortDirections === 'object' ? cfg.grid.facetSortDirections : {},
       facetAxis: cfg.grid.facetAxis === 'rows' ? 'rows' : 'cols',
       facetCount: Math.max(1, Math.min(12, parseInt(cfg.grid.facetCount, 10) || 2)),
       figureWidth: Math.max(0, Number(cfg.grid.figureWidth) || 0),
@@ -196,14 +202,44 @@
     } else {
       g.facetColumns.forEach(col => {
         const pill = document.createElement('button');
-        pill.type = 'button'; pill.className = 'col-pill'; pill.textContent = col;
+        pill.type = 'button'; pill.className = 'col-pill';
+        const order = g.facetGroupCols.indexOf(col);
+        if (order >= 0) {
+          const badge = document.createElement('span'); badge.className = 'facet-order-badge'; badge.textContent = order + 1;
+          pill.appendChild(badge);
+          const direction = g.facetSortDirections[col] === 'desc' ? 'desc' : 'asc';
+          const sortBadge = document.createElement('span'); sortBadge.className = 'facet-sort-badge';
+          sortBadge.textContent = direction === 'asc' ? '↑' : '↓';
+          sortBadge.title = `Sort ${col} ${direction}ending; click to reverse`;
+          sortBadge.addEventListener('click', event => {
+            event.stopPropagation();
+            g.facetSortDirections[col] = g.facetSortDirections[col] === 'desc' ? 'asc' : 'desc';
+            refreshFacetColumns(tabId, g.facetColumns);
+          });
+          pill.appendChild(sortBadge);
+        }
+        pill.appendChild(document.createTextNode(col));
         pill.classList.toggle('selected', g.facetGroupCols.includes(col));
         pill.addEventListener('click', () => {
           g.facetGroupCols = g.facetGroupCols.includes(col)
             ? g.facetGroupCols.filter(c => c !== col) : [...g.facetGroupCols, col];
-          pill.classList.toggle('selected', g.facetGroupCols.includes(col));
+          refreshFacetColumns(tabId, g.facetColumns);
         });
         host.appendChild(pill);
+      });
+    }
+    const axisBindings = document.getElementById(`facet-column-axes-${tabId}`);
+    if (axisBindings) {
+      axisBindings.innerHTML = '';
+      g.facetGroupCols.forEach(col => {
+        const label = document.createElement('label');
+        label.style.cssText = 'display:inline-flex;align-items:center;gap:3px;font-size:10px';
+        const name = document.createElement('span'); name.textContent = col;
+        const select = document.createElement('select'); select.style.cssText = 'width:auto;padding:3px 4px';
+        select.innerHTML = '<option value="">auto</option><option value="rows">row</option><option value="cols">column</option>';
+        select.value = g.facetColumnAxes[col] || '';
+        select.addEventListener('change', () => { if (select.value) g.facetColumnAxes[col] = select.value; else delete g.facetColumnAxes[col]; });
+        label.append(name, select); axisBindings.appendChild(label);
       });
     }
     const axis = document.getElementById(`facet-axis-${tabId}`);
@@ -247,7 +283,7 @@
         if (tab.state.mode === 'facet') {
           const facetColumns = g.facetGroupCols || [];
           if (!facetColumns.length) throw new Error('Choose one or more columns in Group by for the data-driven grid.');
-          b = { ...b, group_by: facetColumns, facet_axis: g.facetAxis || 'cols',
+          b = { ...b, group_by: facetColumns, facet_axis: g.facetAxis || 'cols', facet_column_axes: g.facetColumnAxes || {}, facet_sort_directions: g.facetSortDirections || {},
             facet_count: Math.max(1, Math.min(12, parseInt(g.facetCount, 10) || 1)),
             facet_label_format: g.facetLabelFormat || '{column}={value}', panels: b.panels.slice(0, 1) };
         } else if (g.facetByGroup) {
