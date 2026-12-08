@@ -49,7 +49,8 @@ export function currentDb(id) {
 export function defaultNodeState(base) {
   const state = Object.assign({
     database: G.defaultDb || Object.keys(G.databases)[0] || '',
-    sql: '', plotType: 'line', columns: [], yCols: [], groupCols: [],
+    sql: '', plotType: 'line', columns: [], xCols: [], yCols: [], groupCols: [],
+    xSortDirections: {}, ySortDirections: {},
     x: '', markerBy: [], dashBy: [], z: '', extra: {},
     chartTitle: '', xLabel: '', yLabel: '', xScale: 'linear', yScale: 'linear',
     plotFields: {},

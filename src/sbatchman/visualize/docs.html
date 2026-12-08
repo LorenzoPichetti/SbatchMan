@@ -73,6 +73,23 @@ df = df[df['ncpus'] > 1]</code></pre>
         <li><code>layout</code>, <code>config</code>, <code>pd</code>, and <code>log(msg)</code> are also available.</li>
       </ul>
 
+      <h2 style="margin-top:22px">Rename legend entries with a dictionary</h2>
+      <p>Use this helper in the Layout script to replace exact legend labels. It updates the trace names before drawing, so it works with both Plotly and Matplotlib. Labels not present in the dictionary are left unchanged.</p>
+      <pre><code>legend_names = {
+    'gcc': 'GCC',
+    'clang': 'Clang/LLVM',
+    'intel': 'Intel oneAPI',
+}
+
+def rename_legend_entries(traces, names):
+    for trace in traces:
+        label = trace.get('name')
+        if label in names:
+            trace['name'] = names[label]
+
+rename_legend_entries(traces, legend_names)</code></pre>
+      <p>Keys must match the complete current trace label. If a trace label combines several group columns or includes a Y-column name, use that complete string as the dictionary key.</p>
+
       <h2 style="margin-top:22px">Plotly: data-driven labels and order</h2>
       <p>This example assumes one Y column, the trace name is the compiler value, and the query includes <code>compiler</code> and <code>rate</code>. Higher mean rates appear first and the mean is added to each label.</p>
       <pre><code>mean_rate = df.groupby('compiler')['rate'].mean().to_dict()

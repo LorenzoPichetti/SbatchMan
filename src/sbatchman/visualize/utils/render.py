@@ -101,6 +101,91 @@ def compute_traces(df_data, plot_type, custom_script, config):
     return traces
 
 
+def _prepare_discrete_x(df_data, config, plot_type):
+    """Build composite category values for a multi-column discrete X axis."""
+    config = dict(config or {})
+    columns = config.get("x_order_columns") or []
+    columns = [c for c in dict.fromkeys(columns if isinstance(columns, list) else [columns])
+               if c in df_data.get("columns", [])]
+    discrete = config.get("x_scale") == "category" or plot_type in ("bar", "box", "violin", "heatmap")
+    if not discrete or not columns:
+        return df_data, config
+    positions = [df_data["columns"].index(col) for col in columns]
+    directions = config.get("x_sort_directions") or {}
+    def compare(a, b):
+        for i, col in enumerate(columns):
+            left, right = a[i], b[i]
+            try:
+                result = (left > right) - (left < right)
+            except TypeError:
+                left, right = str(left), str(right)
+                result = (left > right) - (left < right)
+            if result:
+                return -result if directions.get(col) == "desc" else result
+        return 0
+    rows = list(df_data["rows"])
+    rows.sort(key=cmp_to_key(lambda a, b: compare(tuple(a[i] for i in positions), tuple(b[i] for i in positions))))
+    template = config.get("x_tickformat") or ""
+    if "{" not in str(template):
+        template = " - ".join("{" + str(i) + "}" for i in range(len(columns)))
+    def label(row):
+        values = ["" if row[i] is None else row[i] for i in positions]
+        try:
+            return str(template).format(*values)
+        except (IndexError, KeyError, ValueError, TypeError) as exc:
+            raise ValueError("Invalid X tick format. Use Python placeholders such as {0} - {1}.") from exc
+    synthetic = "__sbatchman_discrete_x__"
+    while synthetic in df_data["columns"]:
+        synthetic += "_"
+    result = {**df_data, "columns": [*df_data["columns"], synthetic],
+              "rows": [list(row) + [label(row)] for row in rows]}
+    config["x"] = synthetic
+    config["x_scale"] = "category"
+    config["x_label"] = config.get("x_label") or " - ".join(columns)
+    config["x_category_order"] = list(dict.fromkeys(label(row) for row in rows))
+    # Category label templates replace the usual numeric tick format.
+    config["x_tickformat"] = ""
+    return result, config
+
+
+def _prepare_discrete_y(traces, config):
+    if config.get("y_scale") != "category":
+        return config
+    y_cols = config.get("y") or []
+    y_cols = [y_cols] if isinstance(y_cols, str) else list(y_cols)
+    directions = config.get("y_sort_directions") or {}
+    first_seen = {}
+    for trace in traces:
+        col = trace.get("_ycol", trace.get("name", ""))
+        rank = y_cols.index(col) if col in y_cols else len(y_cols)
+        for value in trace.get("y", []) or []:
+            if value not in first_seen:
+                first_seen[value] = (rank, col, value)
+    def compare(a, b):
+        ra, ca, va = first_seen[a]; rb, cb, vb = first_seen[b]
+        if ra != rb: return -1 if ra < rb else 1
+        try: result = (va > vb) - (va < vb)
+        except TypeError:
+            va, vb = str(va), str(vb); result = (va > vb) - (va < vb)
+        return -result if directions.get(ca) == "desc" else result
+    config = dict(config)
+    raw_order = sorted(first_seen, key=cmp_to_key(compare))
+    formatter = config.get("y_tickformat") or ""
+    if "{" not in str(formatter): formatter = "{0}"
+    try:
+        labels = [str(formatter).format(value) for value in raw_order]
+    except (IndexError, KeyError, ValueError, TypeError) as exc:
+        raise ValueError("Invalid Y tick format. Use a Python format string such as {0}.") from exc
+    label_map = dict(zip(raw_order, labels))
+    for trace in traces:
+        if "y" in trace and isinstance(trace["y"], (list, tuple)):
+            trace["y"] = [label_map.get(value, str(value)) for value in trace["y"]]
+    config["y_category_order"] = labels
+    config["y_category_ticktext"] = labels
+    config["y_tickformat"] = ""
+    return config
+
+
 def _with_shared_category_styles(config, style):
     """Make the global Style-tab category map available to built-in plots."""
     config = dict(config or {})
@@ -279,6 +364,8 @@ def render_plot(p):
     if backend not in ("plotly", "matplotlib"):
         raise ValueError(f"Unknown plotting backend: {backend}")
     df, entries = run_pipeline(p["database"], p["sql"], p.get("transform_script", ""))
+    preview_df = df
+    df, config = _prepare_discrete_x(df, config, p.get("plot_type", "line"))
     if backend == "matplotlib":
         from .matplotlib_backend import render_matplotlib_plot
         custom_script = p.get("custom_script", "")
@@ -298,6 +385,7 @@ def render_plot(p):
                 traces = plot_fn(df, config)
         else:
             traces = compute_traces(df, p.get("plot_type", "line"), "", config)
+        config = _prepare_discrete_y(traces, config)
         matplotlib_layout_fn = matplotlib_legend_fn = None
         if p.get("layout_script", "").strip():
             config, script_entries, matplotlib_layout_fn, matplotlib_legend_fn = _apply_matplotlib_layout_script(
@@ -308,9 +396,10 @@ def render_plot(p):
             custom_plot_fn=custom_plot_fn, layout_fn=matplotlib_layout_fn,
             legend_fn=matplotlib_legend_fn,
         )
-        return {**images, "columns": df["columns"], "truncated": df.get("truncated", False),
-                "preview": preview_of(df), "log_entries": entries, "panel_count": 1}
+        return {**images, "columns": preview_df["columns"], "truncated": preview_df.get("truncated", False),
+                "preview": preview_of(preview_df), "log_entries": entries, "panel_count": 1}
     traces = compute_traces(df, p.get("plot_type", "line"), p.get("custom_script", ""), config)
+    config = _prepare_discrete_y(traces, config)
     traces = _short_category_legend(traces, config)
     marker_size = config.get("legend_marker_size")
     if isinstance(marker_size, (int, float)) and marker_size > 0:
@@ -333,8 +422,8 @@ def render_plot(p):
     if p.get("layout_script", "").strip():
         script_log, e = make_script_logger("layout")
         layout = run_layout_script(p["layout_script"], layout, config, script_log, df, traces); entries += e
-    return {"traces": traces, "layout": layout, "columns": df["columns"],
-            "truncated": df.get("truncated", False), "preview": preview_of(df),
+    return {"traces": traces, "layout": layout, "columns": preview_df["columns"],
+            "truncated": preview_df.get("truncated", False), "preview": preview_of(preview_df),
             "log_entries": entries, "export_dpi": dpi, **extras}
 
 
@@ -505,7 +594,10 @@ def render_grid(p):
         else:
             df, e = run_pipeline(panel["database"], panel["sql"], panel.get("transform_script", ""))
             entries += e
+        preview_df = df
+        df, config = _prepare_discrete_x(df, config, panel.get("plot_type", "line"))
         traces = compute_traces(df, panel.get("plot_type", "line"), panel.get("custom_script", ""), config)
+        config = _prepare_discrete_y(traces, config)
         traces = _short_category_legend(traces, config)
         # build_layout runs BEFORE trace axis assignment: it's what tags a
         # y2-column trace with t['yaxis'] = 'y2' (see layout.py), and that
@@ -579,7 +671,7 @@ def render_grid(p):
                 "xref": "paper", "yref": "paper", "showarrow": False, "xanchor": "center", "yanchor": "bottom"})
         if panel.get("layout_script", "").strip():
             scripts.append((xsfx, ysfx, i, panel["layout_script"], config, df, traces))
-        previews.append(preview_of(df, 200))
+        previews.append(preview_of(preview_df, 200))
 
     layout["annotations"] += _panel_label_annotations(p.get("panel_labels"), doms, rows, cols)
 
@@ -730,8 +822,10 @@ def _render_matplotlib_grid(p):
             df, panel_entries = run_pipeline(
                 panel["database"], panel["sql"], panel.get("transform_script", ""))
             entries += panel_entries
-        panel["_df_data"] = df
+        panel["_preview_df_data"] = df
         panel_config = _with_shared_category_styles(panel.get("config", {}), p.get("style"))
+        df, panel_config = _prepare_discrete_x(df, panel_config, panel.get("plot_type", "line"))
+        panel["_df_data"] = df
         custom_script = panel.get("custom_script", "")
         panel["_custom_mpl_plot_fn"] = None
         if custom_script and custom_script.strip():
@@ -749,6 +843,8 @@ def _render_matplotlib_grid(p):
                 panel_traces = plot_fn(df, panel_config)
         else:
             panel_traces = compute_traces(df, panel.get("plot_type", "line"), "", panel_config)
+        panel_config = _prepare_discrete_y(panel_traces, panel_config)
+        panel["config"] = panel_config
         panel["_matplotlib_layout_fn"] = None
         if panel.get("layout_script", "").strip():
             (panel_config, script_entries, panel["_matplotlib_layout_fn"],
@@ -758,7 +854,7 @@ def _render_matplotlib_grid(p):
             entries += script_entries
             panel["config"] = panel_config
         panel["_traces"] = panel_traces
-        previews.append(preview_of(df, 200))
+        previews.append(preview_of(panel["_preview_df_data"], 200))
     figure_size = _grid_figure_size(p, rows, cols, style)
     if figure_size:
         style = {**(style or {}), "width_in": figure_size[0], "height_in": figure_size[1]}

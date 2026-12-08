@@ -27,7 +27,10 @@ export function gatherPlotPayload(id) {
   }
   const config = {
     title: tabEl(id, 'chart-title')?.value || '',
-    x: tabEl(id, 'x-col')?.value || '',
+    x: st.xCols?.[0] || tabEl(id, 'x-col')?.value || '',
+    x_order_columns: st.xCols?.length ? st.xCols : [tabEl(id, 'x-col')?.value].filter(Boolean),
+    x_sort_directions: st.xSortDirections || {},
+    y_sort_directions: st.ySortDirections || {},
     y: st.yCols,
     group: st.groupCols,
     marker_by: st.markerBy,

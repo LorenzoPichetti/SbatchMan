@@ -472,6 +472,16 @@ def _style_axes(ax, right_ax, config, style, title=""):
         # Bar x positions are category indices: a log scale on them is meaningless.
         _scale(ax, "x", config.get("x_scale", "linear"))
     _scale(ax, "y", config.get("y_scale", "linear"))
+    from matplotlib.category import UnitData
+    x_categories = config.get("x_category_order") or []
+    if x_categories and getattr(ax, "_sbatchman_bar_x", None) is None and all(isinstance(v, str) for v in x_categories):
+        ax.xaxis.set_units(UnitData(x_categories))
+        ax.set_xticks(range(len(x_categories)), x_categories)
+    y_categories = config.get("y_category_order") or []
+    if y_categories and all(isinstance(v, str) for v in y_categories):
+        ax.yaxis.set_units(UnitData(y_categories))
+        y_labels = config.get("y_category_ticktext") or y_categories
+        ax.set_yticks(range(len(y_categories)), y_labels)
     if right_ax:
         y2_cols = config.get("y2") or []
         y2_cols = [y2_cols] if isinstance(y2_cols, str) else y2_cols
@@ -504,7 +514,7 @@ def _style_axes(ax, right_ax, config, style, title=""):
         ax.spines["top"].set_visible(True); ax.spines["right"].set_visible(True)
         if right_ax:
             ax.spines["right"].set_visible(False)
-    if config.get("x_tickformat"):
+    if config.get("x_tickformat") and not config.get("x_category_order"):
         from matplotlib.ticker import FormatStrFormatter
         from matplotlib.dates import DateFormatter
         fmt = str(config["x_tickformat"])
@@ -512,7 +522,7 @@ def _style_axes(ax, right_ax, config, style, title=""):
             ax.xaxis.set_major_formatter(FormatStrFormatter("%" + fmt))
         elif fmt.startswith("%"):
             ax.xaxis.set_major_formatter(DateFormatter(fmt))
-    if config.get("y_tickformat"):
+    if config.get("y_tickformat") and not config.get("y_category_order"):
         from matplotlib.ticker import FormatStrFormatter
         from matplotlib.dates import DateFormatter
         fmt = str(config["y_tickformat"])

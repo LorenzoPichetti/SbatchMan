@@ -134,6 +134,16 @@ def build_layout(config, overrides=None, traces=None, style=None):
     y_label = "" if config.get("y_label_hidden") else (config.get("y_label") or ylab)
     xaxis = axis("x", x_label)
     yaxis = axis("y", y_label)
+    if config.get("x_category_order"):
+        order = config["x_category_order"]
+        xaxis.update(categoryorder="array", categoryarray=order,
+                     tickmode="array", tickvals=order,
+                     ticktext=order)
+    if config.get("y_category_order"):
+        order = config["y_category_order"]
+        labels = config.get("y_category_ticktext") or order
+        yaxis.update(tickformat="", categoryorder="array", categoryarray=order,
+                     tickmode="array", tickvals=order, ticktext=labels)
     # If every selected series uses y2, the primary y axis has no data.
     # Leaving it visible duplicates the y2 ticks and axis label, especially
     # when Panel 1 groups are expanded into many small facets.

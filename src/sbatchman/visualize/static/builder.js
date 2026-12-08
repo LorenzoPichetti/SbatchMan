@@ -113,6 +113,7 @@ export function renderPlotChips(id) {
       st.plotType = key;
       wrap.querySelectorAll('.plot-chip').forEach(c => c.classList.toggle('active', c.dataset.type === key));
       renderExtraOpts(id);
+      window.updateAxisControls?.(id, st.columns || []);
       renderPlotSpecificFields(id);
     });
     wrap.appendChild(ch);
@@ -214,6 +215,9 @@ export function updateAxisControls(id, columns) {
   const st = getState(id);
   if (!st) return;
   st.columns = columns;
+  if (!Array.isArray(st.xCols)) st.xCols = st.x ? [st.x] : [];
+  st.xCols = st.xCols.filter(c => columns.includes(c));
+  if (!st.xCols.length && st.x && columns.includes(st.x)) st.xCols = [st.x];
   st.yCols = toArray(st.yCols).filter(c => columns.includes(c));
   st.groupCols = toArray(st.groupCols).filter(c => columns.includes(c));
   st.markerBy = toArray(st.markerBy).filter(c => columns.includes(c));
@@ -224,6 +228,7 @@ export function updateAxisControls(id, columns) {
   const markerPills = document.getElementById(`marker-pills-${id}`);
   const dashPills = document.getElementById(`dash-pills-${id}`);
   const yPills = document.getElementById(`y-pills-${id}`);
+  const xOrderPills = document.getElementById(`x-order-pills-${id}`);
   const grpPills = document.getElementById(`group-pills-${id}`);
   if (!xSel || !yPills) return;
 
@@ -232,19 +237,53 @@ export function updateAxisControls(id, columns) {
 
   xSel.innerHTML = '<option value="">— x column —</option>';
   yPills.innerHTML = '';
+  if (xOrderPills) xOrderPills.innerHTML = '';
   if (grpPills) grpPills.innerHTML = '';
   if (markerPills) markerPills.innerHTML = '';
   if (dashPills) dashPills.innerHTML = '';
+  const discreteY = tabEl(id, 'y-scale')?.value === 'category';
 
   for (const col of columns) {
     xSel.appendChild(mkOpt(col, prevX || st.x));
 
-    const yPill = document.createElement('div');
+    if (xOrderPills) {
+      const xPill = document.createElement('button'); xPill.type = 'button'; xPill.className = 'col-pill';
+      const xOrder = st.xCols.indexOf(col);
+      if (xOrder >= 0) {
+        const badge = document.createElement('span'); badge.className = 'facet-order-badge'; badge.textContent = xOrder + 1; xPill.appendChild(badge);
+        const sort = document.createElement('span'); sort.className = 'facet-sort-badge';
+        sort.textContent = st.xSortDirections[col] === 'desc' ? '↓' : '↑';
+        sort.title = `Sort ${col} ${st.xSortDirections[col] === 'desc' ? 'descending' : 'ascending'}; click to reverse`;
+        sort.addEventListener('click', event => { event.stopPropagation(); st.xSortDirections[col] = st.xSortDirections[col] === 'desc' ? 'asc' : 'desc'; window.updateAxisControls(id, columns); });
+        xPill.appendChild(sort);
+      }
+      xPill.appendChild(document.createTextNode(col));
+      xPill.classList.toggle('selected', xOrder >= 0);
+      xPill.addEventListener('click', () => {
+        st.xCols = xOrder >= 0 ? st.xCols.filter(c => c !== col) : [...st.xCols, col];
+        st.x = st.xCols[0] || '';
+        xSel.value = st.x;
+        window.updateAxisControls(id, columns);
+      });
+      xOrderPills.appendChild(xPill);
+    }
+
+    const yPill = document.createElement('button'); yPill.type = 'button';
     yPill.className = 'col-pill' + (st.yCols.includes(col) ? ' selected' : '');
-    yPill.textContent = col; yPill.dataset.col = col;
+    const yOrder = st.yCols.indexOf(col);
+    if (yOrder >= 0 && discreteY) {
+      const orderBadge = document.createElement('span'); orderBadge.className = 'facet-order-badge';
+      orderBadge.textContent = yOrder + 1; yPill.appendChild(orderBadge);
+      const sort = document.createElement('span'); sort.className = 'facet-sort-badge';
+      sort.textContent = st.ySortDirections[col] === 'desc' ? '↓' : '↑';
+      sort.title = `Sort ${col} ${st.ySortDirections[col] === 'desc' ? 'descending' : 'ascending'}; click to reverse`;
+      sort.addEventListener('click', event => { event.stopPropagation(); st.ySortDirections[col] = st.ySortDirections[col] === 'desc' ? 'asc' : 'desc'; window.updateAxisControls(id, columns); });
+      yPill.appendChild(sort);
+    }
+    yPill.appendChild(document.createTextNode(col)); yPill.dataset.col = col;
     yPill.addEventListener('click', () => {
-      if (st.yCols.includes(col)) { st.yCols = st.yCols.filter(c => c !== col); yPill.classList.remove('selected'); }
-      else { st.yCols.push(col); yPill.classList.add('selected'); }
+      st.yCols = st.yCols.includes(col) ? st.yCols.filter(c => c !== col) : [...st.yCols, col];
+      window.updateAxisControls(id, columns);
     });
     yPills.appendChild(yPill);
 
@@ -271,6 +310,25 @@ export function updateAxisControls(id, columns) {
       });
       host.appendChild(pill);
     }
+  }
+  const discreteX = tabEl(id, 'x-scale')?.value === 'category' || ['bar', 'box', 'violin', 'heatmap'].includes(st.plotType);
+  const orderWrap = document.getElementById(`x-order-wrap-${id}`);
+  const singleWrap = document.getElementById(`x-single-wrap-${id}`);
+  if (orderWrap) orderWrap.style.display = discreteX ? '' : 'none';
+  if (singleWrap) singleWrap.style.display = discreteX ? 'none' : '';
+  xSel.onchange = () => {
+    st.x = xSel.value;
+    st.xCols = xSel.value ? [xSel.value] : [];
+  };
+  const tickFormat = tabEl(id, 'x-tickfmt');
+  if (tickFormat) {
+    tickFormat.placeholder = discreteX ? '{0} - {1}' : '.2f';
+    tickFormat.title = discreteX ? 'Python string format for category labels; default joins values with " - "' : 'Plotly tick format, e.g. .2f or %Y-%m';
+  }
+  const yTickFormat = tabEl(id, 'y-tickfmt');
+  if (yTickFormat) {
+    yTickFormat.placeholder = discreteY ? '{0}' : '.2f';
+    yTickFormat.title = discreteY ? 'Python string format for category labels, e.g. {0}' : 'Plotly tick format, e.g. .2f or %Y-%m';
   }
 }
 
@@ -327,8 +385,14 @@ export function builderColumnsHTML(id) {
 
     <div class="b-col" style="min-width:180px">
       <div class="b-col-title">Data mappings</div>
-      <label data-tip="Column mapped to the X axis">X column</label>
-      <select id="x-col-${id}"><option value="">— x column —</option></select>
+      <div id="x-single-wrap-${id}">
+        <label data-tip="Column mapped to the X axis">X column</label>
+        <select id="x-col-${id}"><option value="">— x column —</option></select>
+      </div>
+      <div id="x-order-wrap-${id}" style="display:none">
+        <div style="font-size:9px;color:var(--text3);margin:3px 0">Discrete X tick columns, in sort priority order</div>
+        <div class="multi-col-list" id="x-order-pills-${id}"></div>
+      </div>
       <label style="margin-top:5px" data-tip="One or more columns mapped to Y — click to toggle">Y column(s)</label>
       <div class="multi-col-list" id="y-pills-${id}"></div>
       <label style="margin-top:5px" data-tip="Group / colour by one or more columns — combinations become separate traces">Colour by</label>
@@ -557,6 +621,14 @@ export function wireBuilderColumns(id) {
   bindToggle(`script-toggle-${id}`, `script-box-${id}`, `script-arrow-${id}`);
   bindToggle(`transform-toggle-${id}`, `transform-box-${id}`, `transform-arrow-${id}`);
   bindToggle(`layout-toggle-${id}`, `layout-box-${id}`, `layout-arrow-${id}`);
+
+  for (const axis of ['x', 'y']) {
+    const scale = tabEl(id, `${axis}-scale`);
+    if (scale) scale.addEventListener('change', () => {
+      st[`${axis}Scale`] = scale.value;
+      if (axis === 'x') window.updateAxisControls?.(id, st.columns || []);
+    });
+  }
 
   // window.runShow, not the local import: axis_addon.js wraps it to restore
   // the error-y/-low/-high selects once a post-import query actually

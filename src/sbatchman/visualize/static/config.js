@@ -74,7 +74,10 @@ export function getNodeConfig(id) {
     sql: document.getElementById(`sql-input-${id}`)?.value || '',
     plotType: st.plotType,
     chartTitle: document.getElementById(`chart-title-${id}`)?.value || '',
-    x: document.getElementById(`x-col-${id}`)?.value || '',
+    x: st.xCols?.[0] || document.getElementById(`x-col-${id}`)?.value || '',
+    xCols: st.xCols || [],
+    xSortDirections: st.xSortDirections || {},
+    ySortDirections: st.ySortDirections || {},
     y: st.yCols,
     group: st.groupCols,
     markerBy: st.markerBy,
@@ -153,6 +156,9 @@ export function applyNodeConfig(id, cfg) {
   st.plotType = cfg.plotType || 'line';
   st.columns = toArray(cfg.columns);
   st.x = cfg.x || '';
+  st.xCols = toArray(cfg.xCols).length ? toArray(cfg.xCols) : (st.x ? [st.x] : []);
+  st.xSortDirections = cfg.xSortDirections || {};
+  st.ySortDirections = cfg.ySortDirections || {};
   st.z = cfg.z || '';
   st.yCols = toArray(cfg.y);
   st.groupCols = toArray(cfg.group);
