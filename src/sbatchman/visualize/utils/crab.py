@@ -67,10 +67,15 @@ def parse_crab_directory(root: Path, output_path: Path, csv_files: bool = False)
     output_path = Path(output_path)
     if csv_files:
         output_path.mkdir(parents=True, exist_ok=True)
+        for old_csv in output_path.glob("*.csv"):
+            old_csv.unlink()
         for name, rows in tables.items():
             pd.DataFrame(rows).to_csv(output_path / f"{name}.csv", index=False)
     else:
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.unlink(missing_ok=True)
+        Path(f"{output_path}-wal").unlink(missing_ok=True)
+        Path(f"{output_path}-shm").unlink(missing_ok=True)
         with sqlite3.connect(output_path) as conn:
             for name, rows in tables.items():
                 pd.DataFrame(rows).to_sql(name, conn, index=False, if_exists="replace")

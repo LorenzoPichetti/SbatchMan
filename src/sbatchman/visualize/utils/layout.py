@@ -179,6 +179,7 @@ def build_layout(config, overrides=None, traces=None, style=None):
                 t["yaxis"] = "y2"
     for t in traces:
         t.pop("_ycol", None)
+        t.pop("_bar_group_key", None)
 
     pos, show = config.get("legend_position", "right"), config.get("show_legend", True)
     style_cfg = styles.resolve(style)
@@ -261,7 +262,11 @@ def build_layout(config, overrides=None, traces=None, style=None):
                                       yanchor={"start": "bottom", "center": "middle", "end": "top"}.get(position, "top"))
                 annotations.append(annotation)
     layout = {"title": {"text": config.get("title", ""), "x": 0.02, "xanchor": "left", "pad": {"t": 8, "b": 8}},
-              "xaxis": xaxis, "yaxis": yaxis, "barmode": config.get("barmode", "group"),
+              "xaxis": xaxis, "yaxis": yaxis,
+              # grouped_stack is a Matplotlib-only extension; Plotly has no
+              # native grouped-stacked mode, so retain its standard grouping.
+              "barmode": ("group" if config.get("barmode") == "grouped_stack"
+                          else config.get("barmode", "group")),
               "paper_bgcolor": "#fff", "plot_bgcolor": "#fff", "showlegend": show, "legend": legend,
               "shapes": shapes, "annotations": annotations,
               "margin": {"l": 80, "r": mr, "t": mt, "b": mb, "pad": 4},

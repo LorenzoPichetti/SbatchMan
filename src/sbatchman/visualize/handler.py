@@ -7,7 +7,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from sbatchman.visualize.utils import db, plots, render, styles
-from sbatchman.visualize.utils.core import SERVER_LOG, get_initial_workspace, load_initial_workspace, log
+from sbatchman.visualize.utils.core import (
+    SERVER_LOG, get_initial_workspace, load_initial_workspace, log, save_initial_workspace,
+)
 
 MODULE_DIR = Path(__file__).resolve().parent
 HTML_PATH = MODULE_DIR / "webapp.html"
@@ -154,7 +156,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/logs":
             self.send_json({"logs": SERVER_LOG[-200:]})
         elif path == "/api/initial_workspace":
-            self.send_json({"workspace": get_initial_workspace()})
+            workspace = get_initial_workspace()
+            self.send_json({"workspace": workspace,
+                            "save_available": bool(workspace and workspace.get("tabs"))})
         elif path == "/api/style_presets":
             self.send_json({"presets": styles.PRESETS, "defaults": styles.DEFAULT})
         else:
@@ -177,6 +181,8 @@ class Handler(BaseHTTPRequestHandler):
             self.guarded_json(render.render_grid, payload)
         elif path == "/api/export":
             self.guarded_json(self._export, payload)
+        elif path == "/api/save_workspace":
+            self.guarded_json(self._save_workspace, payload)
         elif path == "/api/reparse":
             self.guarded_json(self._reparse, payload)
         elif path == "/api/fetch_remote":
@@ -199,6 +205,10 @@ class Handler(BaseHTTPRequestHandler):
         result = export_workspace(payload["workspace"], payload.get("out_dir", "."),
                                   formats=payload.get("formats", ["png"]))
         return {"ok": True, "files": result}
+
+    def _save_workspace(self, payload):
+        path = save_initial_workspace(payload.get("workspace"))
+        return {"ok": True, "path": path}
 
     def _reparse(self, payload):
         db_name = payload.get("database")

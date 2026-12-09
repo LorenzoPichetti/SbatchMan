@@ -148,6 +148,21 @@ def _set_bar_categories(ax, bar_traces):
     }
 
 
+def _prepare_bar_groups(ax, bar_traces, config):
+    """Set group offsets and cumulative bases for grouped stacked bars."""
+    if config.get("barmode") not in ("grouped_stack", "stack"):
+        ax._sbatchman_bar_group_slots = {}
+        ax._sbatchman_bar_bottoms = {}
+        return
+    keys = list(dict.fromkeys(
+        tuple(trace.get("_bar_group_key") or ()) if config.get("barmode") == "grouped_stack" else ()
+        for trace in bar_traces
+    ))
+    ax._sbatchman_bar_group_slots = {key: i for i, key in enumerate(keys)}
+    ax._sbatchman_bar_group_count = max(1, len(keys))
+    ax._sbatchman_bar_bottoms = {}
+
+
 def _value_label_style(style):
     return {"fontsize": float(style.get("value_label_size") or style.get("tick_size", 10)),
             "color": "0.25"}
@@ -366,10 +381,30 @@ def _draw_trace(ax, right_ax, trace, config, style, color, bar_index=0, bar_coun
         if getattr(ax, "_sbatchman_bar_x", None) is None:
             _set_bar_categories(ax, [trace])
         slot = {v: i for i, v in enumerate(ax._sbatchman_bar_x)}
-        width = .8 / max(bar_count, 1)
+        grouped_stack = config.get("barmode") == "grouped_stack"
+        stacked = config.get("barmode") in ("stack", "grouped_stack")
+        group_key = tuple(trace.get("_bar_group_key") or ()) if grouped_stack else ()
+        group_slots = getattr(ax, "_sbatchman_bar_group_slots", {(): 0})
+        group_count = getattr(ax, "_sbatchman_bar_group_count", 1) if stacked else max(bar_count, 1)
+        group_index = group_slots.get(group_key, 0) if stacked else bar_index
+        width = .8 / max(group_count, 1)
         xx = np.array([slot[v] for v in (x or [])], dtype=float)
-        xx = xx - .4 + width / 2 + bar_index * width
-        bars = axis.bar(xx, numeric_y, width=width, color=color, label=name,
+        xx = xx - .4 + width / 2 + group_index * width
+        bottoms = None
+        if stacked:
+            bases = getattr(ax, "_sbatchman_bar_bottoms", {})
+            bottoms = []
+            for xv, value in zip(x or [], numeric_y):
+                if not np.isfinite(value):
+                    bottoms.append(0.0)
+                    continue
+                sign = -1 if value < 0 else 1
+                key = (group_key, xv, sign)
+                bottom = bases.get(key, 0.0)
+                bottoms.append(bottom)
+                bases[key] = bottom + value
+            ax._sbatchman_bar_bottoms = bases
+        bars = axis.bar(xx, numeric_y, width=width, bottom=bottoms, color=color, label=name,
                         **_errorbar_kwargs(trace))
         categories = ax._sbatchman_bar_x
         axis.set_xticks(np.arange(len(categories)), [str(v) for v in categories])
@@ -814,6 +849,7 @@ def render_matplotlib_plot(df, traces, config, style=None, title="",
     bar_traces = [t for t in traces if t.get("type") == "bar"]
     bar_indexes = {id(t): i for i, t in enumerate(bar_traces)}
     _set_bar_categories(ax, bar_traces)
+    _prepare_bar_groups(ax, bar_traces, config)
     handles = []
     if callable(custom_plot_fn):
         _call_custom_hook(custom_plot_fn, plt, np, sns, ax, df, config)
@@ -874,6 +910,7 @@ def render_matplotlib_grid(panels, rows, cols, style=None, share_x=False, share_
         bar_traces = [t for t in traces if t.get("type") == "bar"]
         bar_indexes = {id(t): j for j, t in enumerate(bar_traces)}
         _set_bar_categories(ax, bar_traces)
+        _prepare_bar_groups(ax, bar_traces, config)
         handles = []
         custom_plot_fn = panel.get("_custom_mpl_plot_fn")
         has_marker_items = any(t.get("_legend_marker_items") for t in traces)

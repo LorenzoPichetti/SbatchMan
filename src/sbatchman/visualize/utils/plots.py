@@ -207,9 +207,10 @@ def _xy(df, cfg, kind):
                 marker_label = legend_fields(marker_by, marker_key)
                 marker_items.setdefault(marker_label, mmap.get(marker_key, "circle"))
         color_values = tuple(gr[0][ci[c]] for c in color_groups) if color_groups and gr else ()
-        color_key = (tuple(color_groups), color_values) if color_groups and gr else y
+        grouped_stack = kind == "bar" and cfg.get("barmode") == "grouped_stack"
+        color_key = y if grouped_stack else ((tuple(color_groups), color_values) if color_groups and gr else y)
         shared_color = (_category_style(category_styles, "color", color_groups, color_values)
-                        if color_groups and gr else None)
+                        if color_groups and gr and not grouped_stack else None)
         label_column = _value_label_column(cfg, ci, y) if cfg.get("value_labels") else None
 
         def value_labels(rows):
@@ -218,7 +219,8 @@ def _xy(df, cfg, kind):
         if kind == "bar":
             t = {"type": "bar", "name": name, "x": xs, "y": yv, "_ycol": y,
                  "marker": {"color": color, "line": {"width": 0.8, "color": "#333"}},
-                 "_series_color_key": color_key}
+                 "_series_color_key": color_key,
+                 "_bar_group_key": tuple(gr[0][ci[c]] for c in color_groups) if color_groups and gr else ()}
             if shared_color is not None: t["_shared_category_color"] = shared_color
             if t_color_label is not None: t["_legend_color_label"] = t_color_label
             if t_dash_value is not None: t["_legend_dash_value"] = t_dash_value

@@ -104,6 +104,7 @@ export async function init() {
     clientLog(error.message, 'warn');
   }
   G.remoteSystems = rsRes.systems || {};
+  window.initialWorkspaceSaveAvailable = !!wsRes.save_available;
 
   window.renderSchemaTree();
   window.populateReparseSel();

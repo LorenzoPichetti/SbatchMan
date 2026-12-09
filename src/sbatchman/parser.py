@@ -130,6 +130,10 @@ def parse_jobs_and_generate_sqlite_db(
     # Build a DataFrame per table, then write everything to SQLite or CSV.
     if csv_files:
         output_path.mkdir(parents=True, exist_ok=True)
+        # A re-parse is a full replacement: remove stale tables from earlier
+        # runs before writing the current parser output.
+        for old_csv in output_path.glob("*.csv"):
+            old_csv.unlink()
         for table_name, rows in tables.items():
             if not rows:
                 continue
@@ -138,6 +142,10 @@ def parse_jobs_and_generate_sqlite_db(
         return
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Recreate the SQLite file so tables omitted by this parse cannot linger.
+    output_path.unlink(missing_ok=True)
+    Path(f"{output_path}-wal").unlink(missing_ok=True)
+    Path(f"{output_path}-shm").unlink(missing_ok=True)
     conn = sqlite3.connect(output_path)
     try:
         for table_name, rows in tables.items():

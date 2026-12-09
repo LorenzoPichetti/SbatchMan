@@ -198,15 +198,18 @@ def call_tick_formatter(formatter, value, axis, index):
 
 
 _WORKSPACE = None
+_WORKSPACE_PATH = None
 
 
 def load_initial_workspace(path=None):
-    global _WORKSPACE
+    global _WORKSPACE, _WORKSPACE_PATH
     p = Path(path) if path else Path.cwd() / "plots.json"
     _WORKSPACE = None
+    _WORKSPACE_PATH = None
     if p.exists():
         try:
             _WORKSPACE = json.loads(p.read_text(encoding="utf-8"))
+            _WORKSPACE_PATH = p.resolve()
             log(f"Loaded initial workspace from {p}")
         except Exception as e:
             log(f"Failed to load {p}: {e}", "error")
@@ -221,3 +224,11 @@ def load_initial_workspace(path=None):
 
 def get_initial_workspace():
     return _WORKSPACE
+
+
+def save_initial_workspace(workspace):
+    """Overwrite the JSON file that supplied the auto-loaded workspace."""
+    if _WORKSPACE_PATH is None or not _WORKSPACE_PATH.is_file():
+        raise ValueError("There is no loaded workspace JSON file to overwrite.")
+    _WORKSPACE_PATH.write_text(json.dumps(workspace, indent=2) + "\n", encoding="utf-8")
+    return str(_WORKSPACE_PATH)

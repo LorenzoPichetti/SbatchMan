@@ -97,6 +97,62 @@ export function renderPendingDataPreview(container) {
 }
 
 // --- Plot type chips / extra options ----------------------------------
+const BUILTIN_PLOT_HELP = {
+  line: 'Plots Y against X and connects points in X order. Select several Y columns for several series; Colour by splits rows into separate series. Marker by and Linestyle by add visual distinctions. Error columns can show whiskers or a shaded band.',
+  bar: 'Compares Y values across categorical X ticks. Several Y columns and Colour by create separate series. Choose grouped, stacked, or relative stack above. Grouped stacked (Matplotlib) makes a side-by-side bar for each Colour by category and stacks the selected Y columns within each bar. Plotly supports grouped/stacked/relative modes; its grouped stacked option falls back to grouped.',
+  scatter: 'Plots each row as a point at X,Y. Select several Y columns or use Colour by to create separate series. Marker by assigns marker shapes to categories.',
+  histogram: 'Shows the distribution of one numeric X column as counts per bin. The bin count defaults to 30 and can be changed in the options.',
+  box: 'Summarizes the distribution of each Y column with median, quartiles, whiskers, and outliers. Set X to compare distributions across categories; without X, each Y column is a distribution.',
+  violin: 'Shows each Y distribution as a density shape, with a box and mean line inside. Set X to compare categories; without X, each Y column is a distribution.',
+  heatmap: 'Shows a matrix: X and Y define cell coordinates, and the plot-specific Z column supplies each cell’s color/value. Select one row per X/Y pair for an unambiguous cell.',
+  pie: 'Shows each row’s Y value as a slice labeled by X. Set the hole option above 0 for a donut chart.'
+};
+
+function renderPlotHelp(id) {
+  const help = document.getElementById(`plot-help-${id}`);
+  const st = getState(id);
+  if (!help || !st) return;
+  const pt = G.plotTypes[st.plotType];
+  help.textContent = BUILTIN_PLOT_HELP[st.plotType] || pt?.description || '';
+}
+
+function updateMappingControls(id) {
+  const st = getState(id);
+  if (!st) return;
+  const type = st.plotType;
+  const builtins = ['line', 'bar', 'scatter', 'histogram', 'box', 'violin', 'heatmap', 'pie'];
+  const plugin = !builtins.includes(type);
+  const show = (name, visible) => {
+    const element = document.getElementById(`mapping-${name}-${id}`);
+    if (element) element.hidden = !visible;
+  };
+  const usesY = !['histogram'].includes(type);
+  const singleY = ['heatmap', 'pie'].includes(type);
+  show('y', usesY);
+  show('group', plugin || ['line', 'scatter', 'bar'].includes(type));
+  show('marker', plugin || ['line', 'scatter'].includes(type));
+  show('dash', plugin || type === 'line');
+  const yLabel = document.getElementById(`mapping-y-label-${id}`);
+  if (yLabel) yLabel.textContent = type === 'heatmap' ? 'Y coordinate (one column)' : type === 'pie' ? 'Values (one column)' : 'Y column(s)';
+  const xLabel = document.getElementById(`mapping-x-label-${id}`);
+  if (xLabel) xLabel.textContent = type === 'histogram' ? 'Values (X column)' : type === 'pie' ? 'Slice labels (X column)' : 'X column';
+  const mappingHint = document.getElementById(`mapping-hint-${id}`);
+  if (mappingHint) {
+    mappingHint.textContent = type === 'heatmap' ? 'Heatmap uses X, one Y coordinate, and the Z column below Plot type.'
+      : type === 'pie' ? 'Pie uses X for slice labels and one Y column for values.'
+      : type === 'histogram' ? 'Histogram uses the selected X column; Y and grouping are not used.'
+      : type === 'box' || type === 'violin' ? 'Each selected Y column is a distribution; X optionally splits each distribution by category.'
+      : plugin ? (G.plotTypes[type]?.description || 'Mappings are passed to this plot plugin.')
+      : 'Colour by creates a separate series for each category combination.';
+  }
+  if (singleY && st.yCols.length > 1) {
+    st.yCols = [st.yCols[0]];
+    const columns = st.columns || [];
+    const host = document.getElementById(`y-pills-${id}`);
+    host?.querySelectorAll('.col-pill').forEach(pill => pill.classList.toggle('selected', st.yCols.includes(pill.dataset.col)));
+  }
+}
+
 export function renderPlotChips(id) {
   const wrap = document.getElementById(`chips-${id}`);
   if (!wrap) return;
@@ -112,12 +168,15 @@ export function renderPlotChips(id) {
     ch.addEventListener('click', () => {
       st.plotType = key;
       wrap.querySelectorAll('.plot-chip').forEach(c => c.classList.toggle('active', c.dataset.type === key));
+      renderPlotHelp(id);
+      updateMappingControls(id);
       renderExtraOpts(id);
       window.updateAxisControls?.(id, st.columns || []);
       renderPlotSpecificFields(id);
     });
     wrap.appendChild(ch);
   }
+  renderPlotHelp(id);
 }
 
 export function renderExtraOpts(id) {
@@ -130,6 +189,24 @@ export function renderExtraOpts(id) {
   for (const [key, val] of Object.entries(pt.defaults || {})) {
     const wrap = document.createElement('div');
     const lbl = document.createElement('label'); lbl.textContent = key;
+    if (key === 'barmode') {
+      const inp = document.createElement('select');
+      inp.id = `extra-${id}-${key}`;
+      for (const [value, label] of [['group', 'grouped'], ['stack', 'stacked'], ['relative', 'relative stack'], ['grouped_stack', 'grouped stacked (Matplotlib)']]) {
+        const option = document.createElement('option'); option.value = value; option.textContent = label;
+        inp.appendChild(option);
+      }
+      inp.value = st.extra?.[key] ?? val;
+      inp.title = 'Grouped stacked bars are supported by the Matplotlib backend.';
+      inp.addEventListener('change', () => {
+        const current = getState(id);
+        if (!current.extra) current.extra = {};
+        current.extra[key] = inp.value;
+      });
+      wrap.append(lbl, inp);
+      area.appendChild(wrap);
+      continue;
+    }
     if (key === 'mode') {
       lbl.title = 'For line charts: choose lines, markers, or both. Supported by Plotly and Matplotlib.';
     }
@@ -223,6 +300,7 @@ export function updateAxisControls(id, columns) {
   st.markerBy = toArray(st.markerBy).filter(c => columns.includes(c));
   st.dashBy = toArray(st.dashBy).filter(c => columns.includes(c));
   renderPlotSpecificFields(id);
+  updateMappingControls(id);
 
   const xSel = tabEl(id, 'x-col');
   const markerPills = document.getElementById(`marker-pills-${id}`);
@@ -282,7 +360,9 @@ export function updateAxisControls(id, columns) {
     }
     yPill.appendChild(document.createTextNode(col)); yPill.dataset.col = col;
     yPill.addEventListener('click', () => {
-      st.yCols = st.yCols.includes(col) ? st.yCols.filter(c => c !== col) : [...st.yCols, col];
+      const singleY = ['heatmap', 'pie'].includes(st.plotType);
+      st.yCols = st.yCols.includes(col) ? st.yCols.filter(c => c !== col)
+        : singleY ? [col] : [...st.yCols, col];
       window.updateAxisControls(id, columns);
     });
     yPills.appendChild(yPill);
@@ -365,6 +445,7 @@ export function builderColumnsHTML(id) {
     <div class="b-col" style="grid-column:1 / -1;min-width:200px;max-width:240px">
       <div class="b-col-title" data-tip="Choose how data is rendered">Plot type</div>
       <div class="plot-type-grid" id="chips-${id}"></div>
+      <div class="plot-help" id="plot-help-${id}" aria-live="polite"></div>
       <div style="margin-top:6px">
         <div class="script-toggle" id="script-toggle-${id}" data-tip="Define a custom plot() function in Python — overrides the plot type above">
           <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M9.5 2l4 6-4 6h-3l4-6-4-6h3zm-6 0l4 6-4 6H0l4-6L0 2h3.5z"/></svg>
@@ -385,22 +466,31 @@ export function builderColumnsHTML(id) {
 
     <div class="b-col" style="min-width:180px">
       <div class="b-col-title">Data mappings</div>
+      <div id="mapping-hint-${id}" style="font-size:9px;line-height:1.4;color:var(--text3)"></div>
       <div id="x-single-wrap-${id}">
-        <label data-tip="Column mapped to the X axis">X column</label>
+        <label id="mapping-x-label-${id}" data-tip="Horizontal position, category, sampled value, or pie-slice label depending on plot type">X column</label>
         <select id="x-col-${id}"><option value="">— x column —</option></select>
       </div>
       <div id="x-order-wrap-${id}" style="display:none">
         <div style="font-size:9px;color:var(--text3);margin:3px 0">Discrete X tick columns, in sort priority order</div>
         <div class="multi-col-list" id="x-order-pills-${id}"></div>
       </div>
-      <label style="margin-top:5px" data-tip="One or more columns mapped to Y — click to toggle">Y column(s)</label>
-      <div class="multi-col-list" id="y-pills-${id}"></div>
-      <label style="margin-top:5px" data-tip="Group / colour by one or more columns — combinations become separate traces">Colour by</label>
-      <div class="multi-col-list" id="group-pills-${id}"></div>
-      <label style="margin-top:5px" data-tip="Assign distinct marker shapes to combinations of selected column values (line/scatter charts)">Marker by</label>
-      <div class="multi-col-list" id="marker-pills-${id}"></div>
-      <label style="margin-top:5px" data-tip="Assign distinct linestyles to combinations of selected column values (line charts)">Linestyle by</label>
-      <div class="multi-col-list" id="dash-pills-${id}"></div>
+      <div id="mapping-y-${id}">
+        <label id="mapping-y-label-${id}" style="margin-top:5px" data-tip="Value columns; some plot types use only one">Y column(s)</label>
+        <div class="multi-col-list" id="y-pills-${id}"></div>
+      </div>
+      <div id="mapping-group-${id}">
+        <label style="margin-top:5px" data-tip="Split rows by category combinations into separate series; for bars these become separate bars at each X tick">Colour by</label>
+        <div class="multi-col-list" id="group-pills-${id}"></div>
+      </div>
+      <div id="mapping-marker-${id}">
+        <label style="margin-top:5px" data-tip="Assign marker shapes to category values">Marker by</label>
+        <div class="multi-col-list" id="marker-pills-${id}"></div>
+      </div>
+      <div id="mapping-dash-${id}">
+        <label style="margin-top:5px" data-tip="Assign line styles to category values">Linestyle by</label>
+        <div class="multi-col-list" id="dash-pills-${id}"></div>
+      </div>
     </div>
 
     <div class="b-col" style="min-width:180px">

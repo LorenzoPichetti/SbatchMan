@@ -18,6 +18,7 @@ import './tabs.js';
 import './grid.js';
 
 let SCRIPT_PATHS = [];
+let loadedWorkspaceHandle = null;
 
 async function mergeScriptPaths(paths = SCRIPT_PATHS) {
   const result = await api('POST', '/api/script_paths/merge', { paths });
@@ -373,6 +374,24 @@ function openWorkspaceExportMenu(button, json, filename) {
     await copyText(json);
     clientLog('Workspace JSON copied to clipboard.');
   });
+  if (loadedWorkspaceHandle || window.initialWorkspaceSaveAvailable) {
+    addChoice('Overwrite loaded JSON file', async () => {
+      if (loadedWorkspaceHandle) {
+        const writable = await loadedWorkspaceHandle.createWritable();
+        await writable.write(json);
+        await writable.close();
+        const message = `Workspace JSON overwritten successfully: ${loadedWorkspaceHandle.name}`;
+        clientLog(message);
+        alert(message);
+      } else {
+        const result = await api('POST', '/api/save_workspace', {workspace: JSON.parse(json)});
+        if (result.error || !result.ok) throw new Error(result.error || 'Could not overwrite the loaded workspace file.');
+        const message = `Workspace JSON overwritten successfully: ${result.path}`;
+        clientLog(message);
+        alert(message);
+      }
+    });
+  }
 
   document.body.appendChild(menu);
   button.setAttribute('aria-expanded', 'true');
@@ -448,13 +467,37 @@ export function wireConfigControls() {
     const json = JSON.stringify(ws, null, 2);
     openWorkspaceExportMenu(exportButton, json, `workspace-${Date.now()}.json`);
   });
-  document.getElementById('btn-import-all').addEventListener('click', () => document.getElementById('import-ws-file-input').click());
+  document.getElementById('btn-import-all').addEventListener('click', async () => {
+    if (window.showOpenFilePicker) {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [{description: 'Workspace JSON', accept: {'application/json': ['.json']}}],
+        });
+        const file = await handle.getFile();
+        const workspace = JSON.parse(await file.text());
+        if (!workspace?.tabs?.length) throw new Error('Invalid workspace file.');
+        if (workspace.script_paths?.length) await mergeScriptPaths(workspace.script_paths);
+        window.applyWorkspace(workspace, `imported from ${file.name}`);
+        loadedWorkspaceHandle = handle;
+        window.initialWorkspaceSaveAvailable = false;
+      } catch (e) {
+        if (e.name !== 'AbortError') alert(`Could not load workspace JSON: ${e.message}`);
+      }
+      return;
+    }
+    loadedWorkspaceHandle = null;
+    window.initialWorkspaceSaveAvailable = false;
+    document.getElementById('import-ws-file-input').click();
+  });
   document.getElementById('import-ws-file-input').addEventListener('change', e => {
     const f = e.target.files[0]; if (!f) return;
     // window.applyWorkspace: style_addon.js wraps it to restore G_STYLE.
     readJson(f, async ws => {
       if (ws.script_paths?.length) await mergeScriptPaths(ws.script_paths);
       window.applyWorkspace(ws, 'imported');
+      loadedWorkspaceHandle = null;
+      window.initialWorkspaceSaveAvailable = false;
     });
     e.target.value = '';
   });
