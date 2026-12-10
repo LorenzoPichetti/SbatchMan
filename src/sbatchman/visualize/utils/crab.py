@@ -36,7 +36,12 @@ def parse_crab_directory(root: Path, output_path: Path, csv_files: bool = False)
     wrapper_cache = {}
     for experiment_name, experiment in experiments.items():
         apps = experiment.get("apps", {})
-        for app_id, app in apps.items():
+        placed = sorted(
+            ((app_id, app) for app_id, app in apps.items() if app.get("path")),
+            key=lambda item: int(item[0]) if item[0].isdigit() else item[0],
+        )
+        table_counts = {}
+        for slot, (app_id, app) in enumerate(placed):
             wrapper_path = (Path(wrappers_root).expanduser() / app["path"]).resolve()
             if not wrapper_path.is_file():
                 raise FileNotFoundError(f"CRAB parser not found: {wrapper_path}")
@@ -44,9 +49,16 @@ def parse_crab_directory(root: Path, output_path: Path, csv_files: bool = False)
                 wrapper_cache[wrapper_path] = _load_wrapper(wrapper_path)
             read_data = wrapper_cache[wrapper_path]
 
+            wrapper_name = re.sub(
+                r"\W+", "_", str(app["path"]).removesuffix(".py")
+            ).strip("_").lower() or "crab_data"
+            count = table_counts.get(wrapper_name, 0) + 1
+            table_counts[wrapper_name] = count
+            table = wrapper_name if count == 1 else f"{wrapper_name}_{count}"
+
             app_artifacts = root / experiment_name / "artifacts"
             for run_dir in sorted(app_artifacts.glob("run_*")):
-                app_dir = run_dir / f"app_{app_id}"
+                app_dir = run_dir / f"app_{slot}"
                 if not app_dir.is_dir():
                     continue
                 for artifact in sorted(path for path in app_dir.rglob("*") if path.is_file()):
@@ -55,13 +67,13 @@ def parse_crab_directory(root: Path, output_path: Path, csv_files: bool = False)
                         continue
                     if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
                         raise TypeError(f"{wrapper_path}.read_data must return list[dict]")
-                    table = re.sub(r"\W+", "_", f"{experiment_name}_app_{app_id}").strip("_") or "crab_data"
                     for row in records:
                         tables.setdefault(table, []).append({
                             **row,
                             "experiment": experiment_name,
                             "app_id": str(app_id),
                             "run": run_dir.name,
+                            "wrapper": app["path"],
                         })
 
     output_path = Path(output_path)
