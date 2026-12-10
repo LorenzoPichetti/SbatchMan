@@ -4,6 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Plot Builder</title>
+<script>
+  (() => {
+    const report = (message) => {
+      try {
+        fetch('/api/log', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message, level: 'error' }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch (_) {}
+    };
+    window.addEventListener('error', (event) => {
+      if (event instanceof ErrorEvent) {
+        report(`JavaScript error: ${event.message}\n at ${event.filename}:${event.lineno}:${event.colno}` +
+          (event.error && event.error.stack ? `\n${event.error.stack}` : ''));
+      }
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason;
+      report(`Unhandled promise rejection: ${reason && reason.stack ? reason.stack : String(reason)}`);
+    });
+  })();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist@2.32.0/plotly.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>

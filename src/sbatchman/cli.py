@@ -722,6 +722,7 @@ to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
     help="Describe a SQLite database or directory of CSV tables without starting the web UI."
   ),
   verbose: bool = typer.Option(False, "--verbose", "-v", help="Show all rows when describing a database."),
+  debug: bool = typer.Option(False, "--debug", help="Print webapp server error stack traces."),
 ) -> None:
   """Inspect a database or launch the interactive plot builder."""
   if describe:
@@ -766,7 +767,7 @@ to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
   from sbatchman.visualize.handler import launch_visualize_web_server
   launch_visualize_web_server(
     parser, presets.expanduser().resolve(), csv_files=csv_files,
-    data_source=data_source, crab=crab,
+    data_source=data_source, crab=crab, debug=debug,
   )
 
 

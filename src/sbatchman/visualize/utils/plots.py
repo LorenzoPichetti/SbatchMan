@@ -30,6 +30,22 @@ def _color(i):
     return COLORWAY[i % len(COLORWAY)]
 
 
+def _sort_heatmap_ticks(values):
+    """Sort comparable tick values naturally, with a stable fallback for mixed types."""
+    try:
+        return sorted(values)
+    except TypeError:
+        def mixed_key(value):
+            if isinstance(value, numbers.Real) and not isinstance(value, bool):
+                return (0, float(value))
+            if isinstance(value, str):
+                return (1, value.casefold(), value)
+            if value is None:
+                return (2, "", "")
+            return (3, type(value).__name__, str(value))
+        return sorted(values, key=mixed_key)
+
+
 def _style_map(rows, ci, columns, seq):
     columns = _cols(columns)
     if not columns or any(col not in ci for col in columns):
@@ -426,7 +442,8 @@ def plot_heatmap(df, cfg):
     ci = {c: i for i, c in enumerate(df["columns"])}; rows = df["rows"]
     x, y, z = cfg.get("x"), (_ys(cfg) or [None])[0], cfg.get("z")
     if not (x and y and z): raise ValueError("Heatmap requires x, y, and z columns.")
-    xs = sorted({r[ci[x]] for r in rows}); ys = sorted({r[ci[y]] for r in rows})
+    xs = _sort_heatmap_ticks({r[ci[x]] for r in rows})
+    ys = _sort_heatmap_ticks({r[ci[y]] for r in rows})
     xi, yi = {v: i for i, v in enumerate(xs)}, {v: i for i, v in enumerate(ys)}
     mat = [[None] * len(xs) for _ in ys]
     label_column = _value_label_column(cfg, ci, z) if cfg.get("value_labels") else None

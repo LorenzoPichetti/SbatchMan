@@ -1,6 +1,7 @@
 """Thin HTTP layer. All logic lives in utils/; this module only routes
 requests, serializes JSON, and turns exceptions into error responses."""
 import json
+import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -19,8 +20,15 @@ STATIC_DIR = MODULE_DIR / "static"
 # db_name -> parser/output settings, so re-parse regenerates the selected format.
 REPARSE_SOURCES: dict = {}
 REMOTE_SYSTEMS: dict = {}
+DEBUG_ERRORS = False
 
 CONTENT_TYPES = {".js": "text/javascript", ".css": "text/css", ".map": "application/json"}
+
+
+def _report_error():
+    """Print the active exception traceback when visualize debug mode is on."""
+    if DEBUG_ERRORS:
+        traceback.print_exc(file=sys.stderr)
 
 
 def hook_reparse(db_name: str) -> dict:
@@ -38,6 +46,7 @@ def hook_reparse(db_name: str) -> dict:
         summary = ", ".join(f"{t}={n}" for t, n in counts.items())
         return {"ok": True, "message": f"Re-parsed '{db_name}': {summary}"}
     except Exception as e:
+        _report_error()
         return {"ok": False, "message": f"Re-parse failed for '{db_name}': {e}"}
 
 
@@ -51,6 +60,7 @@ def hook_fetch_remote(system: str, paths: list) -> dict:
         return {"ok": True, "message": f"Fetched {paths} from {system}!",
                 "loaded_dbs": [f"{p} @ {system}" for p in paths]}
     except Exception as e:
+        _report_error()
         log(f"Error during fetch: {e}", "error")
         return {"ok": False, "message": str(e), "loaded_dbs": []}
 
@@ -65,6 +75,7 @@ def load_remote_systems():
             systems[cluster["name"]] = [d["alias"] for d in cluster.get("fetch_dirs", [])]
         REMOTE_SYSTEMS = systems
     except Exception as e:
+        _report_error()
         log(f"No remote systems config: {e}", "warn")
         REMOTE_SYSTEMS = {}
 
@@ -123,6 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             result = fn(*args)
             self.send_json(result)
         except Exception as e:
+            _report_error()
             entry = log(str(e), "error")
             self.send_json({"error": str(e), "traceback": traceback.format_exc(), "log_entries": [entry]}, 400)
 
@@ -133,11 +145,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.send_html(HTML_PATH.read_text(encoding="utf-8"))
             except Exception as e:
+                _report_error()
                 self.send_json({"error": f"Could not load {HTML_PATH}: {e}"}, 500)
         elif path in ("/docs", "/docs.html"):
             try:
                 self.send_html(DOCS_PATH.read_text(encoding="utf-8"))
             except Exception as e:
+                _report_error()
                 self.send_json({"error": f"Could not load {DOCS_PATH}: {e}"}, 500)
         elif path.startswith("/static/"):
             self.send_static(path[len("/static/"):])
@@ -152,6 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.send_json({"paths": get_script_paths(), "config_file": str(SCRIPT_PATHS_FILE)})
             except Exception as e:
+                _report_error()
                 self.send_json({"error": str(e), "config_file": str(SCRIPT_PATHS_FILE)}, 500)
         elif path == "/api/logs":
             self.send_json({"logs": SERVER_LOG[-200:]})
@@ -194,7 +209,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/script_paths/merge":
             self.guarded_json(self._merge_script_paths, payload)
         elif path == "/api/log":
-            entry = log(payload.get("message", ""), payload.get("level", "info"))
+            message = payload.get("message", "")
+            level = payload.get("level", "info")
+            if DEBUG_ERRORS and level == "error":
+                print(f"\n[webapp JavaScript error]\n{message}\n", file=sys.stderr, flush=True)
+            entry = log(message, level)
             self.send_json({"log_entry": entry})
         else:
             self.send_json({"error": "Not found"}, 404)
@@ -246,7 +265,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def launch_visualize_web_server(parser, presets, port=8765, plugins=None, csv_files=False,
-                                data_source=None, crab=False):
+                                data_source=None, crab=False, debug=False):
+    global DEBUG_ERRORS
+    DEBUG_ERRORS = debug
     if data_source is None:
         from sbatchman.config.project_config import get_project_root
         output_path = get_project_root() / ("data_csv" if csv_files else "data.sqlite")
