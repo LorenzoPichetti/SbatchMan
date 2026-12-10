@@ -759,10 +759,7 @@ to a CSV file. These rows are loaded into the same tables as parse(job) rows.\n
       raise typer.Exit(1)
   else:
     parser = parser.expanduser().resolve()
-    crab_config = Path.cwd() / "config.json"
-    if crab and crab_config.is_file():
-      pass
-    elif not parser.is_file():
+    if not crab and not parser.is_file():
       console.print(f"[bold yellow]Warning:[/bold yellow] Parser script not found: {parser}")
       raise typer.Exit(1)
 
